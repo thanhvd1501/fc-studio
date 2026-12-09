@@ -1,0 +1,17 @@
+[package]
+name = "audio-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+project-schema.workspace = true
+cpal.workspace = true
+ringbuf.workspace = true
+symphonia.workspace = true
+rubato.workspace = true
+rustfft.workspace = true
+rayon.workspace = true
+reqwest.workspace = true
+url.workspace = true

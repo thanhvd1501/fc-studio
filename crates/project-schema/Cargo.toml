@@ -1,0 +1,10 @@
+[package]
+name = "project-schema"
+version = "0.1.0"
+edition = "2021"
+description = "Contract-first shared project schema for Music Video Studio"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+specta = { workspace = true }

@@ -1,0 +1,217 @@
+use project_schema::{
+    AspectRatio, AudioSettings, BlendMode, CommandStack, CompositionRole, EqApplicationMode,
+    ExportConfig, LayerKind, LyricAnimation, LyricFormat, Project, Resolution, TitleLayout,
+    TransitionKind, VideoCodec,
+};
+
+fn fixture() -> String {
+    let bytes = include_bytes!("fixtures/full-project.mvproj");
+    let text = std::str::from_utf8(bytes).expect("fixture is UTF-8");
+    text.strip_prefix('\u{feff}').unwrap_or(text).to_owned()
+}
+
+#[test]
+fn complete_mvproj_fixture_deserializes_and_round_trips() {
+    let json = fixture();
+    let project = Project::from_json(&json).expect("full .mvproj deserializes");
+    assert_eq!(project.compositions.len(), 2);
+    assert_eq!(project.compositions[0].role, CompositionRole::Main);
+    assert_eq!(project.compositions[1].role, CompositionRole::PreComp);
+    assert_eq!(
+        project.compositions[0].layers[0].blend_mode,
+        BlendMode::Normal
+    );
+    assert_eq!(project.compositions[1].layers[0].kind, LayerKind::Shape);
+    assert_eq!(project.mood_palette.name, "Midnight Neon");
+    assert_eq!(project.quick_metadata.title_layout, TitleLayout::BottomLeft);
+    assert_eq!(project.audio_settings.eq_mode, EqApplicationMode::Track);
+    assert_eq!(
+        project.lyric_document.source_format,
+        LyricFormat::EnhancedLrc
+    );
+    assert_eq!(project.lyric_document.lines[0].words.len(), 4);
+    assert_eq!(
+        project.lyric_document.animation.loop_animation,
+        LyricAnimation::Glow
+    );
+    assert_eq!(project.transitions[0].transition, TransitionKind::Dissolve);
+    assert_eq!(
+        project.export_config.aspect_ratio,
+        AspectRatio::Landscape16x9
+    );
+    assert_eq!(project.export_config.resolution, Resolution::FullHd1080p);
+    assert_eq!(project.export_config.fps, 60);
+    assert_eq!(project.export_config.codec, VideoCodec::H264);
+
+    let serialized = project.to_json().expect("project serializes");
+    let decoded = Project::from_json(&serialized).expect("serialized project deserializes");
+    assert_eq!(decoded, project);
+}
+
+#[test]
+fn command_stack_supports_transactional_undo_redo_and_branching() {
+    let mut project = Project::default();
+    let initial = project.clone();
+    let mut history = CommandStack::new(2);
+
+    history
+        .execute("Rename project", &mut project, |project| {
+            project.name = "First edit".into();
+            Ok(())
+        })
+        .expect("first edit");
+    history
+        .execute("Enable EQ", &mut project, |project| {
+            project.audio_settings = AudioSettings {
+                eq_enabled: true,
+                ..AudioSettings::default()
+            };
+            Ok(())
+        })
+        .expect("second edit");
+    assert_eq!(history.state().undo_count, 2);
+    assert_eq!(history.undo_label(), Some("Enable EQ"));
+
+    assert_eq!(
+        history.undo(&mut project).expect("undo"),
+        Some("Enable EQ".into())
+    );
+    assert!(!project.audio_settings.eq_enabled);
+    assert_eq!(history.redo_label(), Some("Enable EQ"));
+    assert_eq!(
+        history.redo(&mut project).expect("redo"),
+        Some("Enable EQ".into())
+    );
+    assert!(project.audio_settings.eq_enabled);
+    assert_eq!(
+        history.undo(&mut project).expect("undo again"),
+        Some("Enable EQ".into())
+    );
+    history
+        .execute("Branch edit", &mut project, |project| {
+            project.name = "Branch".into();
+            Ok(())
+        })
+        .expect("new branch edit");
+    assert!(!history.can_redo());
+
+    history.undo(&mut project).expect("undo branch edit");
+    history.undo(&mut project).expect("undo first edit");
+    assert_eq!(project, initial);
+    assert!(history.undo(&mut project).expect("empty undo").is_none());
+}
+
+#[test]
+fn command_stack_rolls_back_failed_mutations_and_detects_external_edits() {
+    let mut project = Project::default();
+    let original = project.clone();
+    let mut history = CommandStack::default();
+
+    let error = history
+        .execute("Fail", &mut project, |project| {
+            project.name = "Partially mutated".into();
+            Err(project_schema::AppError::validation("invalid edit"))
+        })
+        .expect_err("failed edit should be returned");
+    assert_eq!(error.code, "validation");
+    assert_eq!(project, original);
+    assert!(!history.can_undo());
+
+    history
+        .execute("Rename", &mut project, |project| {
+            project.name = "Recorded".into();
+            Ok(())
+        })
+        .expect("valid edit");
+    project.name = "External".into();
+    let error = history
+        .undo(&mut project)
+        .expect_err("external changes are not silently overwritten");
+    assert_eq!(error.code, "history_conflict");
+    assert_eq!(project.name, "External");
+    assert!(history.can_undo());
+}
+
+#[test]
+fn command_stack_rejects_invalid_and_no_op_edits_and_enforces_capacity() {
+    let mut project = Project::default();
+    let initial = project.clone();
+    let mut history = CommandStack::new(1);
+
+    let error = history
+        .execute("Invalid opacity", &mut project, |project| {
+            project.compositions[0].layers.push(project_schema::Layer {
+                opacity: 1.5,
+                ..project_schema::Layer::default()
+            });
+            Ok(())
+        })
+        .expect_err("invalid state must not be recorded");
+    assert_eq!(error.code, "validation");
+    assert_eq!(project, initial);
+    assert!(!history.can_undo());
+
+    history
+        .execute("No change", &mut project, |_| Ok(()))
+        .expect("no-op succeeds");
+    assert!(!history.can_undo());
+
+    history
+        .execute("First", &mut project, |project| {
+            project.name = "First".into();
+            Ok(())
+        })
+        .expect("first");
+    history
+        .execute("Second", &mut project, |project| {
+            project.name = "Second".into();
+            Ok(())
+        })
+        .expect("second");
+    assert_eq!(history.state().undo_count, 1);
+    assert_eq!(
+        history.undo(&mut project).expect("undo retained command"),
+        Some("Second".into())
+    );
+    assert_eq!(project.name, "First");
+    assert!(history
+        .undo(&mut project)
+        .expect("evicted command")
+        .is_none());
+}
+
+#[test]
+fn validation_rejects_bad_project_invariants() {
+    let mut project = Project::default();
+    project.compositions[0].frame_rate = f32::NAN;
+    assert_eq!(
+        project
+            .validate()
+            .expect_err("NaN frame rate rejected")
+            .code,
+        "validation"
+    );
+
+    let mut project = Project::default();
+    project.compositions[0].layers.push(project_schema::Layer {
+        start_ms: 10,
+        end_ms: 2,
+        ..project_schema::Layer::default()
+    });
+    assert_eq!(
+        project
+            .validate()
+            .expect_err("reversed layer timing rejected")
+            .code,
+        "validation"
+    );
+}
+
+#[test]
+fn export_config_defaults_to_1080p_60fps_h264() {
+    let config = ExportConfig::default();
+    assert_eq!(config.aspect_ratio, AspectRatio::Landscape16x9);
+    assert_eq!(config.resolution, Resolution::FullHd1080p);
+    assert_eq!(config.fps, 60);
+    assert_eq!(config.codec, VideoCodec::H264);
+}

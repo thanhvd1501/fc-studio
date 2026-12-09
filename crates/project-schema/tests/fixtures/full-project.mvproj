@@ -1,0 +1,153 @@
+{
+  "schemaVersion": "1.0",
+  "id": "mvproj-demo-01",
+  "name": "Midnight City Visualizer",
+  "mainCompositionId": "comp-main",
+  "compositions": [
+    {
+      "id": "comp-main",
+      "name": "Main Comp",
+      "role": "main",
+      "width": 1920,
+      "height": 1080,
+      "frameRate": 60.0,
+      "durationMs": 180000,
+      "layers": [
+        {
+          "id": "layer-background",
+          "name": "Night skyline",
+          "visible": true,
+          "locked": true,
+          "blendMode": "normal",
+          "startMs": 0,
+          "endMs": 180000,
+          "opacity": 1.0,
+          "transform": { "scale": 1.0, "x": 0.0, "y": 0.0, "rotation": 0.0 },
+          "kind": "video",
+          "sourceId": "media-city-mp4",
+          "audioBindings": []
+        },
+        {
+          "id": "layer-precomp",
+          "name": "Visualizer pre-comp",
+          "visible": true,
+          "locked": false,
+          "blendMode": "screen",
+          "startMs": 0,
+          "endMs": 180000,
+          "opacity": 0.92,
+          "transform": { "scale": 1.0, "x": 0.0, "y": 0.0, "rotation": 0.0 },
+          "kind": "preComp",
+          "sourceId": "comp-visualizer",
+          "audioBindings": [
+            { "parameter": "scale", "band": 2, "amount": 0.35, "enabled": true }
+          ]
+        }
+      ],
+      "preCompositionIds": ["comp-visualizer"],
+      "renderPasses": [{ "id": "pass-color", "name": "Color grade", "enabled": true, "order": 0 }]
+    },
+    {
+      "id": "comp-visualizer",
+      "name": "Visualizer Pre-comp",
+      "role": "preComp",
+      "width": 1920,
+      "height": 1080,
+      "frameRate": 60.0,
+      "durationMs": 180000,
+      "layers": [
+        {
+          "id": "layer-bars",
+          "name": "Frequency bars",
+          "visible": true,
+          "locked": false,
+          "blendMode": "add",
+          "startMs": 0,
+          "endMs": 180000,
+          "opacity": 0.85,
+          "transform": { "scale": 1.0, "x": 0.0, "y": 12.0, "rotation": 0.0 },
+          "kind": "shape",
+          "sourceId": null,
+          "audioBindings": [{ "parameter": "height", "band": 8, "amount": 1.25, "enabled": true }]
+        }
+      ],
+      "preCompositionIds": [],
+      "renderPasses": [{ "id": "pass-glow", "name": "Bloom", "enabled": true, "order": 0 }]
+    }
+  ],
+  "moodPalette": {
+    "name": "Midnight Neon",
+    "background": "#080A12",
+    "primary": "#6C63FF",
+    "secondary": "#00D4FF",
+    "accent": "#FF4FD8",
+    "text": "#FFFFFF",
+    "glow": "#5F8CFF"
+  },
+  "quickMetadata": {
+    "songTitle": "Midnight City",
+    "artistOrChannel": "M83",
+    "titleLayout": "bottomLeft",
+    "backgroundMedia": "media-city-mp4",
+    "logo": "media-logo-png"
+  },
+  "audioSettings": {
+    "track": "media-song-wav",
+    "enabled": true,
+    "eqEnabled": true,
+    "eqBands": [
+      { "frequencyHz": 60.0, "gainDb": 3.0, "q": 0.7, "enabled": true },
+      { "frequencyHz": 1000.0, "gainDb": -1.0, "q": 1.0, "enabled": true }
+    ],
+    "eqMode": "track",
+    "masterGainDb": -1.5
+  },
+  "lyricDocument": {
+    "sourceFormat": "enhancedLrc",
+    "source": "[00:12.00]<00:12.00>Waiting <00:12.40>in <00:12.55>the <00:12.70>car",
+    "lines": [
+      {
+        "id": "lyric-line-1",
+        "startMs": 12000,
+        "endMs": 14000,
+        "text": "Waiting in the car",
+        "words": [
+          { "text": "Waiting", "startMs": 12000, "endMs": 12400, "progress": 0.0 },
+          { "text": "in", "startMs": 12400, "endMs": 12550, "progress": 0.0 },
+          { "text": "the", "startMs": 12550, "endMs": 12700, "progress": 0.0 },
+          { "text": "car", "startMs": 12700, "endMs": 14000, "progress": 0.0 }
+        ]
+      }
+    ],
+    "animation": { "inAnimation": "fade", "outAnimation": "slide", "loopAnimation": "glow" },
+    "textMaterial": {
+      "fontFamily": "Inter",
+      "fontSizePx": 72.0,
+      "color": "#FFFFFF",
+      "weight": 700,
+      "glowIntensity": 0.65,
+      "extrusionDepth": 0.04
+    }
+  },
+  "transitions": [
+    {
+      "id": "transition-1",
+      "fromLayerId": "layer-background",
+      "toLayerId": "layer-precomp",
+      "transition": "dissolve",
+      "startMs": 5000,
+      "endMs": 5500,
+      "durationMs": 500,
+      "intensity": 0.8
+    }
+  ],
+  "exportConfig": {
+    "aspectRatio": "landscape16x9",
+    "resolution": "fullHd1080p",
+    "fps": 60,
+    "codec": "h264",
+    "outputPath": "exports/midnight-city.mp4",
+    "includeAudio": true,
+    "bitrateKbps": 16000
+  }
+}

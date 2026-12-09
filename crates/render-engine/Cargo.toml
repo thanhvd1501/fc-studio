@@ -1,0 +1,12 @@
+[package]
+name = "render-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+project-schema.workspace = true
+audio-engine.workspace = true
+media-decoder.workspace = true
+text-karaoke.workspace = true

@@ -1,0 +1,8 @@
+{
+  "name": "fc-studio",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "typecheck": "pnpm --dir apps/desktop typecheck"
+  }
+}
