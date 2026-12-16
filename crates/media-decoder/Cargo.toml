@@ -13,5 +13,8 @@ serde_json.workspace = true
 url.workspace = true
 wgpu = { version = "24", features = ["wgsl"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_Security"] }
+
 [dev-dependencies]
 pollster = "0.4"

@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -191,6 +191,11 @@ impl Nv12Frame {
         })
     }
 
+    fn read_planes(&mut self, reader: &mut impl Read) -> std::io::Result<()> {
+        reader.read_exact(&mut self.y)?;
+        reader.read_exact(&mut self.uv)
+    }
+
     pub fn byte_len(&self) -> usize {
         self.y.len().saturating_add(self.uv.len())
     }
@@ -229,7 +234,7 @@ fn frame_byte_len(width: u32, height: u32) -> Result<usize, AppError> {
 /// A fixed-capacity FIFO; pushing a fifth frame evicts the oldest frame.
 #[derive(Debug, Default)]
 pub struct Nv12FrameRing {
-    frames: VecDeque<Nv12Frame>,
+    frames: VecDeque<Arc<Nv12Frame>>,
 }
 
 impl Nv12FrameRing {
@@ -255,17 +260,21 @@ impl Nv12FrameRing {
         if self.frames.len() == RING_CAPACITY {
             self.frames.pop_front();
         }
-        self.frames.push_back(frame);
+        self.frames.push_back(Arc::new(frame));
     }
 
     pub fn get(&self, frame_index: u64) -> Option<&Nv12Frame> {
+        self.shared_frame(frame_index).map(Arc::as_ref)
+    }
+
+    fn shared_frame(&self, frame_index: u64) -> Option<&Arc<Nv12Frame>> {
         self.frames
             .iter()
             .find(|frame| frame.frame_index == frame_index)
     }
 
     pub fn newest(&self) -> Option<&Nv12Frame> {
-        self.frames.back()
+        self.frames.back().map(Arc::as_ref)
     }
 }
 
@@ -795,11 +804,17 @@ impl PreviewDecoder {
     /// Return the requested playhead frame once available. Frames being decoded
     /// ahead remain internal until a later playhead request selects them.
     pub fn newest_frame(&self) -> Result<Option<Nv12Frame>, AppError> {
+        Ok(self.newest_frame_shared()?.map(|frame| (*frame).clone()))
+    }
+
+    /// Borrow the requested frame for upload without copying its pixel planes.
+    /// Drop the handle after upload so the worker can recycle the storage.
+    pub fn newest_frame_shared(&self) -> Result<Option<Arc<Nv12Frame>>, AppError> {
         let index = self.shared.requested_index.load(Ordering::Acquire);
         self.shared
             .ring
             .lock()
-            .map(|ring| ring.get(index).cloned())
+            .map(|ring| ring.shared_frame(index).cloned())
             .map_err(|_| AppError::new("video_worker", "preview ring lock was poisoned"))
     }
 
@@ -807,7 +822,7 @@ impl PreviewDecoder {
         self.shared
             .ring
             .lock()
-            .map(|ring| ring.frames.iter().cloned().collect())
+            .map(|ring| ring.frames.iter().map(|frame| (**frame).clone()).collect())
             .map_err(|_| AppError::new("video_worker", "preview ring lock was poisoned"))
     }
 
@@ -969,20 +984,34 @@ fn preview_worker(
             {
                 break;
             }
-            let byte_count = match frame_byte_len(info.width, info.height) {
-                Ok(size) => size,
-                Err(error) => {
-                    set_preview_error(&shared, error);
-                    break;
-                }
+            // Refill the evicted slot outside the ring lock. Plane sizes were
+            // validated before starting this worker and stay fixed for the clip.
+            let Ok(mut ring) = shared.ring.lock() else {
+                return;
             };
-            let mut bytes = vec![0; byte_count];
+            let recycled = if ring.len() == RING_CAPACITY {
+                ring.frames.pop_front().and_then(Arc::into_inner)
+            } else {
+                None
+            };
+            drop(ring);
+            let mut frame = recycled.unwrap_or_else(|| {
+                let pixels = info.width as usize * info.height as usize;
+                Nv12Frame {
+                    width: info.width,
+                    height: info.height,
+                    frame_index: next_index,
+                    y: vec![0; pixels],
+                    uv: vec![0; pixels / 2],
+                }
+            });
+            frame.frame_index = next_index;
             let result = raw
                 .as_mut()
                 .ok_or_else(|| AppError::new("video_worker", "preview process disappeared"))
                 .and_then(|raw| {
-                    raw.stdout
-                        .read_exact(&mut bytes)
+                    frame
+                        .read_planes(&mut raw.stdout)
                         .map_err(|error| AppError::new("ffmpeg_decode", error.to_string()))
                 });
             if let Err(error) = result {
@@ -1020,7 +1049,7 @@ fn preview_worker(
                                 process.stop();
                                 break;
                             }
-                            let retry = process.stdout.read_exact(&mut bytes);
+                            let retry = frame.read_planes(&mut process.stdout);
                             raw = Some(process);
                             if let Err(retry_error) = retry {
                                 set_preview_error(
@@ -1051,16 +1080,8 @@ fn preview_worker(
             {
                 break;
             }
-            match Nv12Frame::from_bytes(info.width, info.height, next_index, bytes) {
-                Ok(frame) => {
-                    if let Ok(mut ring) = shared.ring.lock() {
-                        ring.push(frame);
-                    }
-                }
-                Err(error) => {
-                    set_preview_error(&shared, error);
-                    break;
-                }
+            if let Ok(mut ring) = shared.ring.lock() {
+                ring.push(frame);
             }
             next_index = next_index.saturating_add(1);
         }
@@ -1111,8 +1132,32 @@ fn base_ffmpeg(
     Ok(command)
 }
 
+// A 1080p NV12 frame is about 3 MiB. A larger pipe lets the sidecar
+// transfer it without synchronizing with the reader every few KiB.
+#[cfg(windows)]
+fn configure_video_pipe(command: &mut Command) -> Result<fs::File, AppError> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Pipes::CreatePipe;
+
+    let mut read = std::ptr::null_mut();
+    let mut write = std::ptr::null_mut();
+    // SAFETY: both output pointers are valid and each successful handle
+    // is transferred exactly once. Command duplicates the writer for the child.
+    unsafe {
+        if CreatePipe(&mut read, &mut write, std::ptr::null(), 1024 * 1024) == 0 {
+            return Err(AppError::new(
+                "ffmpeg_pipe",
+                std::io::Error::last_os_error().to_string(),
+            ));
+        }
+        let reader = fs::File::from_raw_handle(read);
+        command.stdout(Stdio::from(OwnedHandle::from_raw_handle(write)));
+        Ok(reader)
+    }
+}
+
 struct RawDecoder {
-    stdout: ChildStdout,
+    stdout: Box<dyn Read + Send>,
     child: Arc<Mutex<Option<Child>>>,
     stderr_thread: Option<JoinHandle<String>>,
 }
@@ -1147,6 +1192,10 @@ impl RawDecoder {
         filters.push("format=nv12".to_owned());
         let filter = filters.join(",");
         command.args([
+            "-filter_threads",
+            "4",
+            "-threads:v",
+            "1",
             "-vf",
             &filter,
             "-an",
@@ -1164,14 +1213,13 @@ impl RawDecoder {
             command.args(["-frames:v", &remaining.to_string()]);
         }
         command.arg("pipe:1");
-        let child = command.spawn().map_err(|error| {
+        #[cfg(windows)]
+        let reader = configure_video_pipe(&mut command)?;
+        let mut process = command.spawn().map_err(|error| {
             AppError::new("ffmpeg_spawn", format!("cannot start ffmpeg: {error}"))
         })?;
-        Self::from_child(child)
-    }
-
-    fn from_child(mut process: Child) -> Result<Self, AppError> {
-        let stdout = process
+        #[cfg(not(windows))]
+        let reader = process
             .stdout
             .take()
             .ok_or_else(|| AppError::new("ffmpeg_pipe", "ffmpeg stdout pipe is unavailable"))?;
@@ -1181,7 +1229,7 @@ impl RawDecoder {
             .ok_or_else(|| AppError::new("ffmpeg_pipe", "ffmpeg stderr pipe is unavailable"))?;
         let stderr_thread = Some(collect_stderr(stderr));
         Ok(Self {
-            stdout,
+            stdout: Box::new(reader),
             child: Arc::new(Mutex::new(Some(process))),
             stderr_thread,
         })

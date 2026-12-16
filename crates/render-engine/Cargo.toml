@@ -10,3 +10,12 @@ project-schema.workspace = true
 audio-engine.workspace = true
 media-decoder.workspace = true
 text-karaoke.workspace = true
+wgpu = "24"
+naga = { version = "24", features = ["wgsl-in"] }
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+notify = "8"
+
+[dev-dependencies]
+tempfile = '3'
+image = { version = "0.25", default-features = false, features = ["png"] }

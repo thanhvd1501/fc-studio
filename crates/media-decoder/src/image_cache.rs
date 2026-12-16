@@ -59,7 +59,31 @@ pub enum ImageSource {
     Url(String),
 }
 
+pub const BUILTIN_SCENE_IMAGE_PREFIX: &str = "builtin-scene://";
+
 impl ImageSource {
+    /// Turn a project scene image identifier into the same image source for
+    /// native preview and video export. Do not persist the resolved file path.
+    pub fn scene(path: &str) -> Result<Self, AppError> {
+        if let Some(name) = path.strip_prefix(BUILTIN_SCENE_IMAGE_PREFIX) {
+            if !matches!(name, "aurora-lake.webp" | "neon-ridges.webp" | "velvet-orbit.webp") {
+                return Err(AppError::validation("Unknown built-in scene image"));
+            }
+            let relative = Path::new("assets/backgrounds").join(name);
+            let bundled = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join(&relative)));
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(&relative);
+            return bundled.into_iter().chain(std::iter::once(source))
+                .find(|candidate| candidate.is_file())
+                .map(Self::File)
+                .ok_or_else(|| AppError::new("scene_image", format!("Missing built-in scene image: {name}")));
+        }
+        if path.starts_with("http://") || path.starts_with("https://") {
+            Ok(Self::Url(path.into()))
+        } else {
+            Ok(Self::File(path.into()))
+        }
+    }
+
     fn normalized(self) -> Result<Self, AppError> {
         match self {
             Self::File(path) => {

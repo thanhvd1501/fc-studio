@@ -8,10 +8,10 @@ export function toViewportRect(
 ) {
   const scale = Number.isFinite(dpiScale) && dpiScale > 0 ? dpiScale : 1
   return {
-    x: Math.max(0, Math.round(bounds.left)),
-    y: Math.max(0, Math.round(bounds.top)),
-    width: Math.max(0, Math.round(bounds.width)),
-    height: Math.max(0, Math.round(bounds.height)),
+    x: bounds.left,
+    y: bounds.top,
+    width: Math.max(0, bounds.width),
+    height: Math.max(0, bounds.height),
     dpiScale: scale,
   } satisfies ViewportRect
 }

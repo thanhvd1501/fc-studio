@@ -1,5 +1,7 @@
 //! Real sidecar tests for remote sources and presentation timestamps.
 
+mod support;
+
 use media_decoder::video::{ExportDecoder, FfmpegSidecar, FrameRate, VideoSource};
 use std::fs;
 use std::io::{Read, Write};
@@ -10,19 +12,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-fn test_tools() -> Option<FfmpegSidecar> {
-    let explicit = std::env::var_os("FC_STUDIO_FFMPEG").map(PathBuf::from);
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    explicit
-        .into_iter()
-        .chain([
-            root.join(".tools/ffmpeg/ffmpeg.exe"),
-            root.join(".tools/ffmpeg/ffmpeg"),
-        ])
-        .find(|path| path.is_file())
-        .and_then(|path| FfmpegSidecar::with_path(path).ok())
-}
 
 struct Fixture {
     directory: PathBuf,
@@ -234,7 +223,7 @@ fn serve_video(
 
 #[test]
 fn http_video_exports_exact_frames_and_seeks_over_real_sidecar() {
-    let Some(sidecar) = test_tools() else {
+    let Some(sidecar) = support::test_sidecar() else {
         eprintln!("skipped: install FFmpeg sidecars or set FC_STUDIO_FFMPEG");
         return;
     };
@@ -281,7 +270,7 @@ fn http_video_exports_exact_frames_and_seeks_over_real_sidecar() {
 
 #[test]
 fn http_source_failure_returns_app_error() {
-    let Some(sidecar) = test_tools() else {
+    let Some(sidecar) = support::test_sidecar() else {
         eprintln!("skipped: install FFmpeg sidecars or set FC_STUDIO_FFMPEG");
         return;
     };
@@ -299,7 +288,7 @@ fn http_source_failure_returns_app_error() {
 
 #[test]
 fn variable_rate_export_samples_presentation_times_and_repeats_after_seek() {
-    let Some(sidecar) = test_tools() else {
+    let Some(sidecar) = support::test_sidecar() else {
         eprintln!("skipped: install FFmpeg sidecars or set FC_STUDIO_FFMPEG");
         return;
     };

@@ -1,4 +1,11 @@
+mod editor;
+mod inspector;
+mod text;
+mod exports;
+mod scene_images;
 mod renderer;
+#[cfg(windows)]
+mod preview_media;
 
 use project_schema::{AppError, CommandStackState, Project, ViewportRect};
 use std::sync::{atomic::AtomicBool, Arc, Mutex, RwLock};
@@ -25,13 +32,18 @@ fn set_viewport_rect(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _=render_engine::graph::EXPRESSION.set(script_runtime::evaluate);
     let specta = binding_builder();
 
     #[cfg(debug_assertions)]
     export_bindings();
 
     tauri::Builder::default()
+        .manage(exports::RenderQueue::new())
+        .manage(inspector::Journal::default())
         .manage(ViewportStore::default())
+        .manage(editor::EditorState::default())
+        .manage(editor::MicState::default())
         .invoke_handler(specta.invoke_handler())
         .setup(|app| {
             #[cfg(target_os = "windows")]
@@ -65,6 +77,7 @@ pub fn run() {
                         let _ = scale_handle.emit("viewport-scale-changed", *scale_factor);
                     }
                     if matches!(event, WindowEvent::CloseRequested { .. }) {
+                        scale_handle.state::<exports::RenderQueue>().shutdown();
                         event_stop.store(true, std::sync::atomic::Ordering::Release);
                         if let Ok(mut guard) = event_thread.lock() {
                             if let Some(thread) = guard.take() {
@@ -82,7 +95,24 @@ pub fn run() {
 
 fn binding_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
-        .commands(tauri_specta::collect_commands![set_viewport_rect])
+        .commands(tauri_specta::collect_commands![
+            set_viewport_rect,
+            scene_images::choose_scene_image,
+            text::text_fonts,
+            text::text_import_font,
+            text::text_parse,
+            text::text_serialize,
+            inspector::analyze_media, inspector::validate_code, inspector::editor_commit, inspector::recover_project,
+            editor::editor_connect,
+            editor::editor_audio,
+            editor::editor_mic,
+            editor::editor_mic_stop,
+            editor::editor_update,
+            editor::editor_transport,
+            exports::load_export_project,
+            exports::enqueue_export,
+            exports::cancel_export
+        ])
         .error_handling(tauri_specta::ErrorHandlingMode::Result)
         .typ::<ViewportRect>()
         .typ::<Project>()

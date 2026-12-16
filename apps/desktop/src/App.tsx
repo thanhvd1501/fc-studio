@@ -1,42 +1,36 @@
+import { Inspector } from "./Inspector"
+import { Icon, PanelHeading, InspectorSection, PropertyRow } from './EditorUI'
+import { MasterPreset, WorkspacePanel, LiveMeters, StudioStatus } from './StudioControls'
+import { AudioLibrary } from './AudioLibrary'
+import { Timeline } from './Timeline'
+import { addLayer, realtime, transport, useEditor } from './stores/editor'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { ExportQueue } from './ExportQueue'
+import { DesignSceneImages } from './SceneImages'
 import { commands } from './types/bindings'
 import { useWorkspaceStore, type PreviewAspect } from './stores/workspace'
 import { aspectFrame, toViewportRect } from './viewportGeometry'
 
 const aspects: PreviewAspect[] = ['16:9', '9:16', '1:1', 'FIT']
-type IconName = 'layers' | 'sliders' | 'film' | 'wave' | 'grid' | 'play' | 'chevron' | 'spark' | 'folder' | 'dots' | 'plus' | 'zoom' | 'close'
-
-function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
-  const common = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.65, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true as const }
-  const paths: Record<IconName, ReactNode> = {
-    layers: <><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></>,
-    sliders: <><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 6h4"/></>,
-    film: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4m-4 6h4m10-6h4m-4 6h4"/></>,
-    wave: <path d="M3 12h2l2-7 4 14 4-12 2 9 2-4h2"/>,
-    grid: <><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></>,
-    play: <path d="m8 5 11 7-11 7V5Z" fill="currentColor" stroke="none"/>,
-    chevron: <path d="m7 10 5 5 5-5"/>,
-    spark: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></>,
-    folder: <><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3V7Z"/><path d="M3 10h18"/></>,
-    dots: <><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></>,
-    plus: <><path d="M12 5v14M5 12h14"/></>,
-    zoom: <><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5M8 10.8h5.6"/></>,
-    close: <><path d="m6 6 12 12M18 6 6 18"/></>,
-  }
-  return <svg {...common}>{paths[name]}</svg>
+function HistoryButtons() {
+  const canUndo = useEditor(s => s.canUndo || s.past.length > 0)
+  const canRedo = useEditor(s => s.canRedo || s.future.length > 0)
+  return <><button disabled={!canUndo} onClick={() => useEditor.getState().undo()}>Undo</button><button disabled={!canRedo} onClick={() => useEditor.getState().redo()}>Redo</button></>
 }
-
-function PanelHeading({ icon, title }: { icon: ReactNode; title: string }) {
-  return <div className="panel-heading"><span className="panel-heading-icon">{icon}</span><strong>{title}</strong><span className="panel-heading-spacer"/><button className="small-icon" aria-label={`${title} options`}><Icon name="dots" size={16}/></button></div>
-}
-function InspectorSection({ title, children }: { title: string; children: ReactNode }) { return <section className="inspector-section"><div className="section-title">{title}<span/></div>{children}</section> }
-function PropertyRow({ label, children }: { label: string; children: ReactNode }) { return <div className="property-row"><span>{label}</span>{children}</div> }
-
 function App() {
+  const [tab, setTab] = useState('Nhanh')
+  const [inspector, setInspector] = useState(true)
+  const eqEnabled = useEditor(s => s.project?.audioSettings.eqEnabled)
+  const frameRate = useEditor(s => s.project?.exportConfig.fps)
+  const resolution = useEditor(s => s.project?.exportConfig.resolution)
+  const hasText = useEditor(s => Boolean(s.project?.quickMetadata.songTitle || s.project?.lyricDocument.lines.length))
+  const hasSceneImages = useEditor(s => Boolean(s.project?.quickMetadata.backgroundMedia || s.project?.quickMetadata.centerImage))
+  const composition = useEditor(s => s.project?.compositions.find(c => c.id === s.project?.mainCompositionId))
   const zoneRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
+  const syncViewport = useRef<(() => void) | null>(null)
   const aspect = useWorkspaceStore((s) => s.aspect)
   const leftWidth = useWorkspaceStore((s) => s.leftWidth)
   const rightWidth = useWorkspaceStore((s) => s.rightWidth)
@@ -51,12 +45,25 @@ function App() {
   useEffect(() => {
     if (!isTauri()) return
     useWorkspaceStore.getState().setNativeConnected(true)
-    let dispose: (() => void)[] = []
-    void Promise.all([
-      listen<number>('viewport-scale-changed', (event) => { const scale = Number(event.payload); if (Number.isFinite(scale) && scale > 0) useWorkspaceStore.getState().setDpiScale(scale) }),
-      listen<string>('viewport-renderer-error', (event) => useWorkspaceStore.getState().setRenderError(event.payload)),
-    ]).then((fns) => { dispose = fns })
-    return () => { dispose.forEach((fn) => fn()); useWorkspaceStore.getState().setNativeConnected(false) }
+    let active = true
+    const disposers: Array<() => void> = []
+    const subscribe = (subscription: Promise<() => void>) => {
+      void subscription.then((unlisten) => {
+        if (active) disposers.push(unlisten)
+        else unlisten()
+      }).catch((error: unknown) => {
+        if (active) useWorkspaceStore.getState().setRenderError(String(error))
+      })
+    }
+    subscribe(listen('viewport-scale-changed', () => syncViewport.current?.()))
+    subscribe(listen<string>('viewport-renderer-error', (event) => {
+      useWorkspaceStore.getState().setRenderError(event.payload || null)
+    }))
+    return () => {
+      active = false
+      disposers.forEach((fn) => fn())
+      useWorkspaceStore.getState().setNativeConnected(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -80,22 +87,36 @@ function App() {
         const rect = toViewportRect(bounds, window.devicePixelRatio || 1)
         const store = useWorkspaceStore.getState()
         store.setDpiScale(rect.dpiScale)
-        store.setLastRect(`${rect.width} × ${rect.height} @ ${rect.dpiScale.toFixed(2)}×`)
+        store.setLastRect(`${Math.round(rect.width)} × ${Math.round(rect.height)} @ ${rect.dpiScale.toFixed(2)}×`)
         if (isTauri()) void commands.setViewportRect(rect).then((result) => {
-          if (typeof result === 'object' && result !== null && 'status' in result && result.status === 'error' && 'error' in result) store.setRenderError(String(result.error))
-          else store.setRenderError(null)
-        }).catch((error: unknown) => store.setRenderError(error instanceof Error ? error.message : String(error)))
+          if (active && result.status === 'error') store.setRenderError(result.error.message)
+        }).catch((error: unknown) => {
+          if (active) store.setRenderError(String(error))
+        })
       })
     }
     const observer = new ResizeObserver(sync)
     observer.observe(zone)
     window.addEventListener('resize', sync)
     window.addEventListener('scroll', sync, true)
-    const query = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
-    query.addEventListener('change', sync)
-    sync()
-    return () => { active = false; cancelAnimationFrame(frame); observer.disconnect(); window.removeEventListener('resize', sync); window.removeEventListener('scroll', sync, true); query.removeEventListener('change', sync) }
-  }, [aspect, leftWidth, rightWidth, timelineHeight])
+    let query: MediaQueryList
+    const watchDpi = () => {
+      query = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+      query.addEventListener('change', watchDpi, { once: true })
+      sync()
+    }
+    syncViewport.current = sync
+    watchDpi()
+    return () => {
+      active = false
+      syncViewport.current = null
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      window.removeEventListener('resize', sync)
+      window.removeEventListener('scroll', sync, true)
+      query.removeEventListener('change', watchDpi)
+    }
+  }, [aspect, leftWidth, rightWidth, timelineHeight, inspector])
 
   const resizeStart = (side: 'left' | 'right' | 'timeline', event: PointerEvent<HTMLButtonElement>) => {
     event.preventDefault()
@@ -112,31 +133,30 @@ function App() {
   }
   const report = (message: string) => useWorkspaceStore.getState().setRenderError(message)
 
-  return <main className="studio-shell" style={{ gridTemplateColumns: `${leftWidth}px 5px minmax(300px,1fr) 5px ${rightWidth}px`, gridTemplateRows: `56px minmax(230px,1fr) 5px ${timelineHeight}px 30px` }}>
+  return <main className={`studio-shell ${nativeConnected ? 'native-preview' : 'design-preview'}`} style={{ gridTemplateColumns: `${leftWidth}px 5px minmax(300px,1fr) 5px ${inspector ? rightWidth : 0}px`, gridTemplateRows: `56px minmax(230px,1fr) 5px ${timelineHeight}px 30px` }}>
     <header className="topbar panel-surface" style={{ gridColumn: '1 / -1' }}>
-      <div className="brand-group"><div className="brand-mark"><Icon name="spark" size={18}/></div><div className="brand-text"><strong>FRAMECRAFT</strong><span>STUDIO <i>PREVIEW</i></span></div><div className="header-divider"/><button className="project-button"><span className="project-dot"/>Untitled session<Icon name="chevron" size={13}/></button></div>
-      <div className="top-actions"><span className="autosave"><span/> All changes saved</span><button className="icon-button" aria-label="Project options"><Icon name="dots"/></button><button className="export-button" onClick={() => report('Export setup is part of a later workspace phase.')}>Export <span>↗</span></button></div>
+      <nav className="brand-group" aria-label="Chế độ editor"><span className="brand-mark" aria-label="FC Studio"><Icon name="wave"/></span>{['Nhanh','Âm thanh','Viz','Đầu đề','FX'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}<button aria-pressed={inspector} onClick={()=>setInspector(!inspector)}>Inspector</button><button aria-pressed={eqEnabled} onClick={()=>useEditor.getState().edit(p=>{p.audioSettings.eqEnabled=!p.audioSettings.eqEnabled})}>EQ</button></nav><MasterPreset/>
+      <div className="top-actions"><HistoryButtons/><button className="icon-button" aria-label="Project options"><Icon name="dots"/></button><ExportQueue/></div>
     </header>
     <aside className="left-panel panel-surface" style={{ gridColumn: 1, gridRow: 2 }}>
-      <PanelHeading icon={<Icon name="layers"/>} title="Project"/><div className="panel-tabs"><button className="active">Media</button><button>Layers</button><button>Effects</button></div>
-      <button className="media-import" onClick={() => report('Import controls will be connected when media decoding is available.')}><span className="import-icon"><Icon name="folder" size={18}/></span><span><strong>Bring in your first media</strong><small>Audio, video, images and more</small></span><Icon name="plus" size={15}/></button>
-      <div className="empty-library"><div className="library-orbit"><span/><span/><Icon name="film" size={18}/></div><strong>Your library starts here</strong><p>Drop files into the workspace or browse your computer.</p><button onClick={() => report('File import will be enabled with the media decoder.')}>Browse files</button></div><div className="panel-footer"><span><span className="quiet-led"/> LOCAL PROJECT</span><span>0 ITEMS</span></div>
+      <div hidden={!['Nhanh', 'Âm thanh'].includes(tab)}><AudioLibrary/></div>{tab === 'Nhanh' ? <details className="quick-settings" open><summary>Ảnh nền · Thiết lập nhanh</summary><WorkspacePanel tab={tab}/></details> : tab !== 'Âm thanh' && <WorkspacePanel tab={tab}/>}
     </aside>
     <button className="resize-handle vertical" style={{ gridColumn: 2, gridRow: 2 }} aria-label="Resize project panel" onPointerDown={(e) => resizeStart('left', e)}/>
     <section className="center-stage" style={{ gridColumn: 3, gridRow: 2 }}>
-      <div className="stage-toolbar"><div className="stage-title"><span className="stage-light"/><span>COMPOSITION</span><b>MAIN</b></div><div className="stage-actions"><button className="aspect-button" aria-label="Preview aspect ratio" onClick={() => useWorkspaceStore.getState().setMenuOpen(!menuOpen)}>{aspect}<Icon name="chevron" size={13}/></button>{menuOpen && <div className="aspect-menu floating-menu" role="menu">{aspects.map((value) => <button key={value} role="menuitem" className={value === aspect ? 'selected' : ''} onClick={() => { useWorkspaceStore.getState().setAspect(value); useWorkspaceStore.getState().setMenuOpen(false) }}><span>{value}</span><small>{value === 'FIT' ? 'Fit to window' : `Canvas ${value}`}</small></button>)}</div>}<span className="toolbar-divider"/><button className="zoom-button"><Icon name="zoom" size={15}/>100%</button></div></div>
+      <div className="stage-toolbar"><div className="stage-title"><span className="stage-light"/><span>COMPOSITION</span><b>MAIN</b></div><div className="stage-actions"><button className="aspect-button" aria-label="Preview aspect ratio" onClick={() => useWorkspaceStore.getState().setMenuOpen(!menuOpen)}>{aspect}<Icon name="chevron" size={13}/></button>{menuOpen && <div className="aspect-menu floating-menu" role="menu">{aspects.map((value) => <button key={value} role="menuitem" className={value === aspect ? 'selected' : ''} onClick={() => { useWorkspaceStore.getState().setAspect(value); useWorkspaceStore.getState().setMenuOpen(false) }}><span>{value}</span><small>{value === 'FIT' ? 'Fit to window' : `Canvas ${value}`}</small></button>)}</div>}<select aria-label="Resolution" value={resolution||'fullHd1080p'} onChange={e=>useEditor.getState().edit(p=>{const sizes={hd720p:[1280,720],fullHd1080p:[1920,1080],qhd1440p:[2560,1440],uhd4K:[3840,2160]} as const;const key=e.target.value as keyof typeof sizes;p.exportConfig.resolution=key;const c=p.compositions.find(c=>c.id===p.mainCompositionId);if(c){c.width=sizes[key][0];c.height=sizes[key][1]}})}>{[['hd720p','720p'],['fullHd1080p','1080p'],['qhd1440p','1440p'],['uhd4K','4K']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select><button onClick={()=>{useWorkspaceStore.getState().setAspect('16:9');useWorkspaceStore.getState().setPanelSize('left',260);useWorkspaceStore.getState().setPanelSize('right',286);useWorkspaceStore.getState().setPanelSize('timeline',196)}}>Reset view</button><span className="toolbar-divider"/><button className="zoom-button"><Icon name="zoom" size={15}/>100%</button></div></div>
       <div className="viewport-zone" ref={zoneRef} aria-label="Native graphics preview viewport"><div className="viewport-frame" ref={viewportRef}>
-        <div className="viewport-guides" aria-hidden="true"><span className="guide-corner tl"/><span className="guide-corner tr"/><span className="guide-corner bl"/><span className="guide-corner br"/></div><div className="viewport-hud"><span><span className="hud-pulse"/> DX12 PREVIEW</span><span>{lastRect}</span></div><div className="viewport-center-copy"><div className="preview-emblem"><span/><Icon name="spark" size={21}/></div><span className="canvas-label">LIVE CANVAS</span><p>The stage is ready for your first composition.</p><small>Import media or add a visualizer to get started</small></div>
+        {!nativeConnected && <DesignSceneImages/>}
+        <div className="viewport-guides" aria-hidden="true"><span className="guide-corner tl"/><span className="guide-corner tr"/><span className="guide-corner bl"/><span className="guide-corner br"/></div><div className="viewport-hud"><span><span className="hud-pulse"/> {nativeConnected ? 'DX12 PREVIEW' : 'DESIGN PREVIEW'}</span><span>{lastRect}</span></div>{/* Empty canvas illustration, independent of rendered media. */}{!hasText && !hasSceneImages && !composition?.layers.length && <div className="viewport-center-copy"><div className="canvas-art" aria-hidden="true"><Icon name="wave" size={54}/><div className="preview-emblem"><span/><Icon name="spark" size={26}/></div><Icon name="wave" size={54}/></div><span className="canvas-label">LIVE CANVAS</span><p>The stage is ready for your first composition.</p><small>Import media or add a visualizer to get started</small></div>}
       </div>
         {overlayOpen ? <div className="airspace-card"><div className="airspace-top"><span className="airspace-icon"><Icon name="grid" size={16}/></span><span className="airspace-tag">OVERLAY TEST</span><button className="airspace-close" aria-label="Close overlay test" onClick={() => useWorkspaceStore.getState().setOverlayOpen(false)}><Icon name="close" size={13}/></button></div><strong>WebView stays interactive</strong><p>This menu floats over the DX12 preview surface.</p><div className="airspace-bottom"><span><span className="interactive-led"/> Click-through check</span><button onClick={() => report('Overlay click received — WebView hit-testing is active.')}>Test click <span>↗</span></button></div></div> : <button className="reopen-overlay" onClick={() => useWorkspaceStore.getState().setOverlayOpen(true)}><Icon name="grid" size={14}/> Show overlay test</button>}
       </div>
-      <div className="transport-bar"><button className="transport-button"><Icon name="dots" size={18}/></button><div className="transport-spacer"/><span className="timecode">00:00:00<span>.000</span></span><button className="play-button"><Icon name="play" size={13}/></button><span className="timecode muted-time">00:00:00<span>.000</span></span><div className="transport-spacer"/><button className="transport-button"><Icon name="grid" size={15}/></button></div>
+      <div className="transport-bar"><LiveMeters/><div className="preview-transport"><button aria-label="Về đầu" onClick={()=>transport(0)}>⏮</button><button aria-label="Phát / Tạm dừng" onClick={()=>transport(realtime.position,!realtime.playing)}><Icon name="play"/><Icon name="pause"/></button><button aria-label="Về cuối" onClick={()=>transport(composition?.durationMs||0,false)}>⏭</button></div></div>
     </section>
     <button className="resize-handle vertical" style={{ gridColumn: 4, gridRow: 2 }} aria-label="Resize inspector panel" onPointerDown={(e) => resizeStart('right', e)}/>
-    <aside className="right-panel panel-surface" style={{ gridColumn: 5, gridRow: 2 }}><PanelHeading icon={<Icon name="sliders"/>} title="Inspector"/><div className="inspector-body"><div className="selection-badge"><span className="selection-icon"><Icon name="grid" size={16}/></span><span><strong>Composition</strong><small>Main canvas</small></span><span className="selection-state">ACTIVE</span></div><InspectorSection title="Canvas"><PropertyRow label="Aspect ratio"><span className="property-value">{aspect}</span></PropertyRow><PropertyRow label="Resolution"><span className="property-value">1920 <i>×</i> 1080</span></PropertyRow><PropertyRow label="Frame rate"><span className="property-value">60 <i>fps</i></span></PropertyRow></InspectorSection><InspectorSection title="Preview"><PropertyRow label="Graphics"><span className="status-value"><span/> DirectX 12</span></PropertyRow><PropertyRow label="Display scale"><span className="property-value">{Math.round(dpiScale * 100)}<i>%</i></span></PropertyRow><PropertyRow label="Viewport"><span className="property-value">{lastRect}</span></PropertyRow></InspectorSection><button className="add-layer-button" onClick={() => report('Layer creation will be connected in the editing workspace phase.')}><Icon name="plus" size={15}/> Add layer</button></div><div className="panel-footer"><span>NO SELECTION</span><span>—</span></div></aside>
+    <aside className="right-panel panel-surface" style={{ gridColumn: 5, gridRow: 2, display: inspector ? undefined : 'none' }}><PanelHeading icon={<Icon name="sliders"/>} title="Inspector"/><div className="inspector-body"><Inspector/><details><summary>Canvas · Preview</summary><div className="selection-badge"><span className="selection-icon"><Icon name="grid" size={16}/></span><span><strong>Composition</strong><small>Main canvas</small></span><span className="selection-state">ACTIVE</span></div><InspectorSection title="Canvas"><PropertyRow label="Aspect ratio"><span className="property-value">{aspect}</span></PropertyRow><PropertyRow label="Resolution"><span className="property-value">{composition ? [composition.width, composition.height].join(' × ') : '—'}</span></PropertyRow><PropertyRow label="Frame rate"><span className="property-value">{frameRate ?? '—'} <i>fps</i></span></PropertyRow></InspectorSection><InspectorSection title="Preview"><PropertyRow label="Graphics"><span className="status-value"><span/> {nativeConnected ? 'DirectX 12' : 'Design preview'}</span></PropertyRow><PropertyRow label="Display scale"><span className="property-value">{Math.round(dpiScale * 100)}<i>%</i></span></PropertyRow><PropertyRow label="Viewport"><span className="property-value">{lastRect}</span></PropertyRow></InspectorSection><button className="add-layer-button" onClick={addLayer}><Icon name="plus" size={15}/> Thêm đối tượng</button></details></div></aside>
     <button className="resize-handle horizontal" style={{ gridColumn: '1 / -1', gridRow: 3 }} aria-label="Resize timeline" onPointerDown={(e) => resizeStart('timeline', e)}/>
-    <section className="timeline-panel panel-surface" style={{ gridColumn: '1 / -1', gridRow: 4 }}><div className="timeline-heading"><div className="timeline-title"><Icon name="wave" size={16}/><span>TIMELINE</span><b>00:00:00.000</b></div><div className="timeline-controls"><button className="timeline-zoom"><span>−</span><i><em/></i><span>+</span></button><button className="icon-button"><Icon name="dots"/></button></div></div><div className="timeline-content"><div className="track-labels"><div className="track-label"><span className="track-color visual"/><span>Visuals</span><Icon name="dots" size={14}/></div><div className="track-label"><span className="track-color audio"/><span>Audio</span><Icon name="dots" size={14}/></div></div><div className="track-area"><div className="ruler"><span>00:00</span><span>00:10</span><span>00:20</span><span>00:30</span><span>00:40</span><span>00:50</span><span>01:00</span><span>01:10</span></div><div className="empty-track"><span className="add-track"><Icon name="plus" size={13}/> Drop a visual layer here</span></div><div className="empty-track second"><span className="add-track"><Icon name="plus" size={13}/> Drop an audio track here</span></div></div></div></section>
-    <footer className="statusbar panel-surface" style={{ gridColumn: '1 / -1', gridRow: 5 }}><div><span className={nativeConnected ? 'status-led online' : 'status-led'}/><span>{nativeConnected ? 'NATIVE RENDERER CONNECTED' : 'DESIGN PREVIEW'}</span><span className="status-separator">·</span><span>DX12 / WEBVIEW2</span></div><div><span>{renderError ?? 'READY'}</span><span className="status-separator">·</span><span>{Math.round(dpiScale * 100)}% DPI</span><span className="status-separator">·</span><span>COLOR: sRGB</span></div></footer>
+    <Timeline/>
+    <footer className="statusbar panel-surface" style={{ gridColumn: '1 / -1', gridRow: 5 }}><div><span className={nativeConnected ? 'status-led online' : 'status-led'}/><span>{nativeConnected ? 'NATIVE RENDERER CONNECTED' : 'DESIGN PREVIEW'}</span><span className="status-separator">·</span><StudioStatus/></div><div><span>{renderError ?? 'READY'}</span><span className="status-separator">·</span><span>{Math.round(dpiScale * 100)}% DPI</span><span className="status-separator">·</span><span>COLOR: sRGB</span></div></footer>
   </main>
 }
 

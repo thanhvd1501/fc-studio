@@ -1,73 +1,39 @@
-//! The 8-pass render graph shared by preview and headless export.
-//!
-//! The graph is deliberately explicit: every pass, its input and its output
-//! texture are known up front, which keeps preview and export byte-identical
-//! and makes the GPU work predictable.
-//!
-//! ```text
-//!  1. BackgroundPass      -> scene color (Rgba16Float)
-//!  2. PreCompPass        -> pre-comp texture (one per active pre-comp)
-//!  3. LayerPass          -> scene color, blended per layer
-//!  4. LayerPass          -> scene color, blended per layer   (repeatable)
-//!  5. BloomDownsample    -> half-resolution bright pass
-//!  6. BloomPrefilter     -> dual Kawase prefilter
-//!  7. PostFxPass         -> scene color with bloom/CA/vignette/grading
-//!  8. OutputPass         -> ACES filmic tone map to sRGB
-//! ```
-
 use std::collections::HashMap;
 
 use project_schema::{AppError, BlendMode, Composition, LayerKind, MoodPalette, Project};
 
 use crate::{
-    blend::{blend_state, replace_state},
     dag,
-    pool::{PingPongPair, TexturePool},
-    shaders::ShaderProgram,
     uniforms::{GlobalUniforms, TransformUniform},
 };
 
-/// The passes of the render graph, in execution order.
+/// Logical stages. Layer draws repeat in project order within their stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassKind {
     Background,
     PreComp,
     Layer,
+    BrightDownsample,
     BloomDownsample,
-    BloomPrefilter,
+    BloomUpsample,
     PostFx,
     Output,
 }
-
-impl PassKind {
-    /// The pass number in the 8-pass graph, one-based.
-    ///
-    /// The layer pass occupies slots three and four, so both layer stages
-    /// share one ordinal family.
-    pub fn ordinal(self) -> u8 {
-        match self {
-            Self::Background => 1,
-            Self::PreComp => 2,
-            Self::Layer => 3,
-            Self::BloomDownsample => 5,
-            Self::BloomPrefilter => 6,
-            Self::PostFx => 7,
-            Self::Output => 8,
-        }
+pub type Evaluator = fn(&str, f32, f32, f32) -> Result<f32, AppError>;
+pub static EXPRESSION: std::sync::OnceLock<Evaluator> = std::sync::OnceLock::new();
+impl FramePlan {
+    pub fn parallax_offset(&self) -> [f32; 2] {
+        let t = self.time_ms as f32 * 0.001;
+        [0.042 * t.sin(), 0.018 * t.cos()]
     }
 }
-
-/// The complete ordered list of the eight graph passes.
-///
-/// The two layer passes are the fixed slots for the two layer draw stages;
-/// additional layers reuse the layer pass kind.
 pub const PASS_GRAPH: [PassKind; 8] = [
     PassKind::Background,
     PassKind::PreComp,
     PassKind::Layer,
-    PassKind::Layer,
+    PassKind::BrightDownsample,
     PassKind::BloomDownsample,
-    PassKind::BloomPrefilter,
+    PassKind::BloomUpsample,
     PassKind::PostFx,
     PassKind::Output,
 ];
@@ -82,9 +48,12 @@ pub struct LayerBlend {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayerDraw {
     pub layer_id: String,
+    pub start_ms: u32,
+    pub source_id: Option<String>,
     pub composition_id: String,
     pub blend: LayerBlend,
     pub transform: TransformUniform,
+    pub composition_size: (u32, u32),
     /// The pool slot holding the layer's source texture, if it has one.
     pub source_slot: Option<usize>,
     /// The layer's kind, which selects the shader branch.
@@ -99,6 +68,10 @@ pub struct LayerDraw {
 /// position and the audio frame, so preview and export produce the same plan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FramePlan {
+    pub lyric_document: project_schema::LyricDocument,
+    pub title: String,
+    pub title_layout: project_schema::TitleLayout,
+    pub text_time_ms: f64,
     /// The time of the frame in milliseconds.
     pub time_ms: u32,
     /// The frame index at the composition's frame rate.
@@ -109,6 +82,15 @@ pub struct FramePlan {
     pub pre_comps: Vec<PreCompPlan>,
     /// The globals uploaded for this frame.
     pub globals: GlobalUniforms,
+    pub scene_fx: Option<project_schema::SceneFx>,
+    pub background_cover: bool,
+    pub center_image: Option<project_schema::CenterImage>,
+    /// Fast attack and exponential release, sampled from the immutable audio table.
+    pub scene_pulse: f32,
+    pub composition_progress: f32,
+    /// Family (one-based), progress, angle and frequency for the active clip.
+    pub transition: [f32; 4],
+    pub transition_intensity: f32,
 }
 
 /// The plan for one pre-comp composition.
@@ -121,6 +103,127 @@ pub struct PreCompPlan {
     pub draws: Vec<LayerDraw>,
 }
 
+/// Evaluate an exact composition frame for both preview and headless rendering.
+pub fn plan_frame(
+    project: &Project,
+    index: u32,
+    audio: Option<&audio_engine::AudioFrameTable>,
+) -> Result<FramePlan, AppError> {
+    let main = dag::main_composition(project)?;
+    let fps = main.frame_rate;
+    if !fps.is_finite() || fps <= 0.0 {
+        return Err(AppError::validation("invalid composition frame rate"));
+    }
+    let ms = index as f64 * 1000.0 / fps as f64;
+    let audio_frame = audio.and_then(|table| {
+        table.frame((index as f64 * table.fps as f64 / fps as f64).floor() as usize)
+    });
+    let beat = audio_frame
+        .map(|a| crate::uniforms::BeatMetrics {
+            sub_bass: a.sub_bass,
+            bass: a.bass,
+            mid: a.mid,
+            high: a.high,
+            rms: a.rms,
+            onset: a.beat_onset,
+        })
+        .unwrap_or_default();
+    let mut globals = GlobalUniforms::for_frame(
+        &project.mood_palette,
+        index,
+        ms as f32,
+        main.width as f32 / main.height as f32,
+        audio_frame.map(|a| a.bands.as_slice()),
+        beat,
+    );
+    globals.time.delta_ms = 1000.0 / fps as f32;
+    let mut plan = build_at(project, ms, globals)?;
+    plan.frame_index = index;
+    if plan
+        .scene_fx
+        .as_ref()
+        .is_some_and(|fx| fx.visualizer.uses_pulse() || fx.stage_lights)
+    {
+        if let Some(table) = audio {
+            plan.scene_pulse = pulse_at(table, ms);
+        }
+    }
+    let stems = project
+        .stems
+        .as_ref()
+        .filter(|d| Some(&d.source) == project.audio_settings.track.as_ref())
+        .map(|d| d.path.as_str());
+    for draw in plan
+        .draws
+        .iter_mut()
+        .chain(plan.pre_comps.iter_mut().flat_map(|c| &mut c.draws))
+    {
+        let Some(layer) = project
+            .compositions
+            .iter()
+            .find(|c| c.id == draw.composition_id)
+            .and_then(|c| c.layers.iter().find(|l| l.id == draw.layer_id))
+        else {
+            continue;
+        };
+        for b in layer.audio_bindings.iter().filter(|b| b.enabled) {
+            let signal = audio.map_or(0., |t| audio_engine::automation::envelope(t, b, ms, stems));
+            let normalized = match (&b.expression, EXPRESSION.get()) {
+                (Some(code), Some(eval)) => match eval(code, signal, beat.onset, ms as f32 / 1000.)
+                {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                },
+                (Some(_), None) => continue,
+                _ => signal,
+            }
+            .clamp(0., 1.);
+            let value = b.min + (b.max - b.min) * normalized;
+            let apply = |base: f32| {
+                if b.signal.is_none() {
+                    base + b.amount * value
+                } else {
+                    base + (value - base) * b.amount.clamp(0., 1.)
+                }
+            };
+            let t = &mut draw.transform;
+            match b.parameter.as_str() {
+                "opacity" => t.opacity = apply(t.opacity).clamp(0., 1.),
+                "scale" => t.scale = [apply(t.scale[0]).clamp(0.001, 100.); 2],
+                "height" => t.scale[1] = apply(t.scale[1]).max(0.001),
+                "x" => t.translation[0] = apply(t.translation[0]),
+                "y" => t.translation[1] = apply(t.translation[1]),
+                "rotation" => t.rotation = apply(t.rotation.to_degrees()).to_radians(),
+                _ => {}
+            }
+        }
+    }
+    Ok(plan)
+}
+
+/// Peak-hold with a 115 ms exponential release and a soft tail over 80 ms.
+/// Read only prior audio frames; the result is independent of render order and FPS.
+fn pulse_at(table: &audio_engine::AudioFrameTable, time_ms: f64) -> f32 {
+    if table.fps == 0 {
+        return 0.0;
+    }
+    let step = 1000.0 / f64::from(table.fps);
+    let last = ((time_ms / step + 1e-9) as usize).min(table.frames.len().saturating_sub(1));
+    let first = ((time_ms - 460.0).max(0.0) / step) as usize;
+    if first > last {
+        return 0.0;
+    }
+    (first..=last)
+        .filter_map(|i| table.frame(i).map(|frame| (i, frame)))
+        .map(|(i, frame)| {
+            let age = (time_ms - i as f64 * step).max(0.0) as f32;
+            let onset = frame.beat_onset.clamp(0.0, 1.0);
+            let tail = ((460.0 - age) / 80.0).clamp(0.0, 1.0);
+            onset * (-age / 115.0).exp() * tail
+        })
+        .fold(0.0, f32::max)
+}
+
 /// Build the frame plan for a project at a given time.
 ///
 /// Layers are culled by `visible && start_ms <= t <= end_ms`, and the
@@ -131,39 +234,103 @@ pub fn build_frame_plan(
     time_ms: u32,
     globals: GlobalUniforms,
 ) -> Result<FramePlan, AppError> {
+    build_at(project, time_ms as f64, globals)
+}
+fn build_at(
+    project: &Project,
+    time_ms: f64,
+    globals: GlobalUniforms,
+) -> Result<FramePlan, AppError> {
     let main = dag::main_composition(project)?;
-    let frame_index = frame_index_at(main, time_ms);
+    let frame_index = frame_index_at(main, time_ms as u32);
 
+    let order = dag::evaluate_comp_graph(project)?.evaluation_order;
+    let mut needed = std::collections::HashSet::from([main.id.clone()]);
+    for id in order.iter().rev() {
+        if needed.contains(id) {
+            let comp = project
+                .compositions
+                .iter()
+                .find(|c| &c.id == id)
+                .ok_or_else(|| AppError::validation("unknown composition"))?;
+            needed.extend(
+                dag::pre_comp_layer_sources(comp)
+                    .into_iter()
+                    .filter(|(layer, _)| active_at(layer, time_ms))
+                    .map(|(_, id)| id.to_owned()),
+            );
+        }
+    }
+    let mut slots = HashMap::new();
     let mut pre_comps = Vec::new();
-    let mut slot = 0usize;
-    for composition_id in dag::all_pre_comps_in_order(project)? {
-        let Some(composition) = project
+    for id in order
+        .into_iter()
+        .filter(|id| needed.contains(id) && *id != main.id)
+    {
+        let composition = project
             .compositions
             .iter()
-            .find(|composition| composition.id == composition_id)
-        else {
-            continue;
-        };
-        if dag::required_pre_comps_for_frame(project, &composition_id, time_ms)?.is_empty()
-            && composition.layers.iter().all(|layer| layer.kind != LayerKind::PreComp)
-        {
-            // The pre-comp is not referenced by any active layer in this
-            // frame, so it costs nothing to skip.
-            continue;
-        }
+            .find(|c| c.id == id)
+            .ok_or_else(|| AppError::validation("unknown composition"))?;
+        let draws = draws_for(composition, time_ms, &slots, &project.mood_palette)?;
+        let slot = pre_comps.len() + 1;
+        slots.insert(id.clone(), slot);
         pre_comps.push(PreCompPlan {
-            composition_id: composition_id.clone(),
+            composition_id: id,
             slot,
-            draws: draws_for(composition, time_ms, &mut slot)?,
+            draws,
         });
     }
-
-    let mut draws = Vec::new();
-    let mut main_slot = slot;
-    draws.extend(draws_for(main, time_ms, &mut main_slot)?);
-
+    let draws = draws_for(main, time_ms, &slots, &project.mood_palette)?;
+    let active = project.transitions.iter().rev().find_map(|clip| {
+        let style = clip.style?;
+        (time_ms >= f64::from(clip.start_ms) && time_ms < f64::from(clip.end_ms)).then(|| {
+            let progress =
+                (time_ms - f64::from(clip.start_ms)) / f64::from(clip.end_ms - clip.start_ms);
+            (
+                [
+                    style.family as u32 as f32 + 1.0,
+                    progress as f32,
+                    style.angle,
+                    style.frequency,
+                ],
+                clip.intensity,
+            )
+        })
+    });
+    let (transition, transition_intensity) = active.unwrap_or_default();
     Ok(FramePlan {
-        time_ms,
+        lyric_document: project_schema::LyricDocument {
+            lines: project
+                .lyric_document
+                .lines
+                .iter()
+                .filter(|line| {
+                    time_ms >= f64::from(line.start_ms) && time_ms < f64::from(line.end_ms)
+                })
+                .cloned()
+                .collect(),
+            source: None,
+            source_format: project.lyric_document.source_format,
+            settings: project.lyric_document.settings.clone(),
+            animation: project.lyric_document.animation.clone(),
+            text_material: project.lyric_document.text_material.clone(),
+        },
+        title: if project.lyric_document.lines.is_empty() {
+            project.quick_metadata.song_title.clone()
+        } else {
+            String::new()
+        },
+        title_layout: project.quick_metadata.title_layout,
+        text_time_ms: time_ms,
+        scene_fx: project.scene_fx.clone(),
+        background_cover: project.quick_metadata.background_cover,
+        center_image: project.quick_metadata.center_image.clone(),
+        scene_pulse: globals.beat.onset.clamp(0.0, 1.0),
+        composition_progress: (time_ms / f64::from(main.duration_ms.max(1))).clamp(0.0, 1.0) as f32,
+        transition,
+        transition_intensity,
+        time_ms: time_ms as u32,
         frame_index,
         draws,
         pre_comps,
@@ -177,51 +344,48 @@ fn frame_index_at(composition: &Composition, time_ms: u32) -> u32 {
     } else {
         60.0
     };
-    ((time_ms as f64) * fps / 1000.0).round() as u32
+    ((time_ms as f64) * fps as f64 / 1000.0).round() as u32
+}
+
+fn active_at(layer: &project_schema::Layer, time_ms: f64) -> bool {
+    layer.visible && layer.start_ms as f64 <= time_ms && time_ms <= layer.end_ms as f64
 }
 
 /// Collect the draws of one composition.
 fn draws_for(
     composition: &Composition,
-    time_ms: u32,
-    slot: &mut usize,
+    time_ms: f64,
+    slots: &HashMap<String, usize>,
+    palette: &MoodPalette,
 ) -> Result<Vec<LayerDraw>, AppError> {
     let mut draws = Vec::new();
-    for entry in dag::active_layers(composition, time_ms) {
-        let layer = entry.layer;
+    for layer in composition.layers.iter().filter(|l| active_at(l, time_ms)) {
         let source_slot = match layer.kind {
-            LayerKind::PreComp => {
-                let value = *slot;
-                *slot += 1;
-                Some(value)
-            }
+            LayerKind::PreComp => Some(
+                *layer
+                    .source_id
+                    .as_ref()
+                    .and_then(|id| slots.get(id))
+                    .ok_or_else(|| AppError::validation("missing pre-comp source"))?,
+            ),
             _ => None,
         };
         draws.push(LayerDraw {
             layer_id: layer.id.clone(),
+            start_ms: layer.start_ms,
+            source_id: layer.source_id.clone(),
             composition_id: composition.id.clone(),
             blend: LayerBlend {
                 mode: layer.blend_mode,
             },
+            composition_size: (composition.width, composition.height),
             transform: TransformUniform::from_schema(&layer.transform, layer.opacity),
             source_slot,
             kind: layer.kind,
-            color: layer_color(layer),
+            color: resolve_layer_color(palette, layer.kind),
         });
     }
     Ok(draws)
-}
-
-/// The solid colour used by shape and adjustment layers.
-///
-/// Shape layers use the mood accent, adjustment layers the mood text colour,
-/// so both stay deterministic without an extra colour field in the schema.
-fn layer_color(layer: &project_schema::Layer) -> [f32; 4] {
-    match layer.kind {
-        LayerKind::Shape | LayerKind::Text => [1.0, 1.0, 1.0, 1.0],
-        LayerKind::Adjustment => [1.0, 1.0, 1.0, 1.0],
-        _ => [1.0, 1.0, 1.0, 1.0],
-    }
 }
 
 /// The colour a layer contributes, resolved against the project mood palette.
@@ -234,656 +398,10 @@ pub fn resolve_layer_color(palette: &MoodPalette, kind: LayerKind) -> [f32; 4] {
     }
 }
 
-/// The GPU resources of the render graph.
-///
-/// The graph owns the pools, the uniform buffers and the bind groups.  The
-/// pipelines are recreated on demand when a shader is hot-reloaded.
-pub struct RenderGraph {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    width: u32,
-    height: u32,
-    scene_pool: TexturePool,
-    bloom_pool: TexturePool,
-    globals_buffer: wgpu::Buffer,
-    spectrum_buffer: wgpu::Buffer,
-    transform_buffer: wgpu::Buffer,
-    background_buffer: wgpu::Buffer,
-    layer_buffer: wgpu::Buffer,
-    postfx_buffer: wgpu::Buffer,
-    output_buffer: wgpu::Buffer,
-    global_bind_group_layout: wgpu::BindGroupLayout,
-    global_bind_group: wgpu::BindGroup,
-    scene_bind_group: wgpu::BindGroup,
-    bloom_bind_group: wgpu::BindGroup,
-    background_bind_group_layout: wgpu::BindGroupLayout,
-    background_bind_group: wgpu::BindGroup,
-    layer_bind_group_layout: wgpu::BindGroupLayout,
-    layer_bind_group: wgpu::BindGroup,
-    postfx_bind_group_layout: wgpu::BindGroupLayout,
-    postfx_bind_group: wgpu::BindGroup,
-    output_bind_group_layout: wgpu::BindGroupLayout,
-    output_bind_group: wgpu::BindGroup,
-    sampler: wgpu::Sampler,
-    pipelines: HashMap<ShaderProgram, wgpu::RenderPipeline>,
-    /// The number of frames rendered so far.
-    pub frame_count: u64,
-}
-
-impl RenderGraph {
-    /// Create the graph for a target size.
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        width: u32,
-        height: u32,
-    ) -> Result<Self, AppError> {
-        if width == 0 || height == 0 {
-            return Err(AppError::validation(
-                "render graph size must be greater than zero",
-            ));
-        }
-        let scene_pool = TexturePool::linear(width, height)?.with_label("scene");
-        let bloom_pool = TexturePool::linear(
-            (width / 2).max(1),
-            (height / 2).max(1),
-        )?
-        .with_label("bloom");
-
-        let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("globals uniform"),
-            size: std::mem::size_of::<crate::uniforms::TimeUniform>() as u64
-                + std::mem::size_of::<crate::uniforms::MoodPaletteUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let spectrum_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("audio spectrum storage"),
-            size: ((crate::uniforms::SPECTRUM_BAND_COUNT + 6) * 4) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let transform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("layer transform uniform"),
-            size: std::mem::size_of::<TransformUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let background_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("background params uniform"),
-            size: 48,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let layer_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("layer params uniform"),
-            size: 32,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let postfx_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("post-fx params uniform"),
-            size: 48,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("output params uniform"),
-            size: 32,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let global_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("global bind layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                ],
-            });
-        let global_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("global bind group"),
-            layout: &global_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: globals_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: spectrum_buffer.as_entire_binding(),
-                },
-            ],
-        });
-
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("linear sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Nearest,
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            ..Default::default()
-        });
-
-        let scene_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("scene texture bind layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                }],
-            });
-
-        let background_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("background bind layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 3,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
-
-        let layer_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("layer bind layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
-
-        let postfx_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("post-fx bind layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 3,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
-
-        let output_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("output bind layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
-
-        // The scene and bloom bind groups are rebuilt once the pools exist.
-        let scene_pool_view = {
-            let pair = scene_pool.acquire(device);
-            pair.source().view.clone()
-        };
-        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene texture bind group"),
-            layout: &scene_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&scene_pool_view),
-            }],
-        });
-        let bloom_pool_view = {
-            let pair = bloom_pool.acquire(device);
-            pair.source().view.clone()
-        };
-        let bloom_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bloom texture bind group"),
-            layout: &scene_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&bloom_pool_view),
-            }],
-        });
-
-        // Placeholder 1x1 textures keep the bind groups valid before the
-        // first frame uploads real media.
-        let placeholder = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("placeholder"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &placeholder,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &[255_u8, 255, 255, 255],
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4),
-                rows_per_image: Some(1),
-            },
-            wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-        );
-        let placeholder_view = placeholder.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let background_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("background bind group"),
-            layout: &background_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: background_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&placeholder_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&placeholder_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-
-        let layer_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("layer bind group"),
-            layout: &layer_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: layer_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&placeholder_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-
-        let postfx_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("post-fx bind group"),
-            layout: &postfx_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: postfx_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&scene_pool_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&bloom_pool_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-
-        let output_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("output bind group"),
-            layout: &output_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: output_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&scene_pool_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-
-        let mut graph = Self {
-            device: device.clone(),
-            queue: queue.clone(),
-            width,
-            height,
-            scene_pool,
-            bloom_pool,
-            globals_buffer,
-            spectrum_buffer,
-            transform_buffer,
-            background_buffer,
-            layer_buffer,
-            postfx_buffer,
-            output_buffer,
-            global_bind_group_layout,
-            global_bind_group,
-            scene_bind_group,
-            bloom_bind_group,
-            background_bind_group_layout,
-            background_bind_group,
-            layer_bind_group_layout,
-            layer_bind_group,
-            postfx_bind_group_layout,
-            postfx_bind_group,
-            output_bind_group_layout,
-            output_bind_group,
-            sampler,
-            pipelines: HashMap::new(),
-            frame_count: 0,
-        };
-
-        for program in ShaderProgram::ALL {
-            let pipeline = graph.create_pipeline(program, None)?;
-            graph.pipelines.insert(program, pipeline);
-        }
-        Ok(graph)
-    }
-
-    /// Create a pipeline for a shader program.
-    fn create_pipeline(
-        &self,
-        program: ShaderProgram,
-        source_override: Option<String>,
-    ) -> Result<wgpu::RenderPipeline, AppError> {
-        let source = source_override
-            .unwrap_or_else(|| crate::shaders::embedded_module_source(program));
-        let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("render graph shader"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
-        let layout = match program {
-            ShaderProgram::Background => wgpu::PipelineLayoutDescriptor {
-                label: Some("background pipeline layout"),
-                bind_group_layouts: &[&self.global_bind_group_layout, &self.background_bind_group_layout],
-                push_constant_ranges: &[],
-            },
-            ShaderProgram::Layer => wgpu::PipelineLayoutDescriptor {
-                label: Some("layer pipeline layout"),
-                bind_group_layouts: &[&self.global_bind_group_layout, &self.layer_bind_group_layout],
-                push_constant_ranges: &[],
-            },
-            ShaderProgram::PostFx => wgpu::PipelineLayoutDescriptor {
-                label: Some("post-fx pipeline layout"),
-                bind_group_layouts: &[&self.global_bind_group_layout, &self.postfx_bind_group_layout],
-                push_constant_ranges: &[],
-            },
-            ShaderProgram::Output => wgpu::PipelineLayoutDescriptor {
-                label: Some("output pipeline layout"),
-                bind_group_layouts: &[&self.global_bind_group_layout, &self.output_bind_group_layout],
-                push_constant_ranges: &[],
-            },
-        };
-        let pipeline_layout = self
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: layout.label,
-                bind_group_layouts: layout.bind_group_layouts,
-                push_constant_ranges: layout.push_constant_ranges,
-            });
-        let target_format = match program {
-            ShaderProgram::Output => wgpu::TextureFormat::Rgba8UnormSrgb,
-            _ => wgpu::TextureFormat::Rgba16Float,
-        };
-        Ok(self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("render graph pipeline"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("fs_main"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend: Some(replace_state()),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview: None,
-                cache: None,
-            }))
-    }
-
-    /// Replace the pipeline of a program with a hot-reloaded shader.
-    ///
-    /// The caller must have validated the source; a failed compile never
-    /// reaches this method, so the old pipeline is always kept.
-    pub fn reload_pipeline(
-        &mut self,
-        program: ShaderProgram,
-        source: String,
-    ) -> Result<(), AppError> {
-        let pipeline = self.create_pipeline(program, Some(source))?;
-        self.pipelines.insert(program, pipeline);
-        Ok(())
-    }
-
-    /// Upload the globals of a frame.
-    pub fn upload_globals(&self, globals: &GlobalUniforms) {
-        let mut bytes = Vec::with_capacity(128);
-        bytes.extend_from_slice(bytemuck::bytes_of(&globals.time));
-        bytes.extend_from_slice(bytemuck::bytes_of(&globals.palette));
-        self.queue
-            .write_buffer(&self.globals_buffer, 0, &bytes);
-        self.queue
-            .write_buffer(&self.spectrum_buffer, 0, &globals.spectrum_bytes());
-    }
-
-    /// The uniform buffer holding the layer transform.
-    pub fn transform_buffer(&self) -> &wgpu::Buffer {
-        &self.transform_buffer
-    }
-
-    /// The queue used by the graph.
-    pub fn queue(&self) -> &wgpu::Queue {
-        &self.queue
-    }
-
-    /// The device used by the graph.
-    pub fn device(&self) -> &wgpu::Device {
-        &self.device
-    }
-
-    /// The size of the graph's render targets.
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
-    /// The scene texture pool.
-    pub fn scene_pool(&self) -> &TexturePool {
-        &self.scene_pool
-    }
-
-    /// The bloom texture pool.
-    pub fn bloom_pool(&self) -> &TexturePool {
-        &self.bloom_pool
-    }
-
-    /// The scene ping-pong pair, for the export readback path.
-    ///
-    /// The pool is borrowed mutably because acquiring a pair resets its
-    /// parity; the returned reference is valid until the next acquisition.
-    pub fn scene_pair(&mut self) -> &PingPongPair {
-        self.scene_pool.acquire_slot(&self.device, 0)
-    }
-}
-
-/// The blend state used for a layer draw.
-pub fn layer_blend_state(mode: BlendMode) -> wgpu::BlendState {
-    blend_state(mode)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use project_schema::{CompositionRole, Layer, Transform};
+    use project_schema::{Layer, Transform};
 
     fn scene_project() -> Project {
         let mut project = Project::default();

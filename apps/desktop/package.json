@@ -6,7 +6,11 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:timeline": "playwright test",
+    "bundle:prepare": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./prepare-windows.ps1",
+    "bundle:check": "pnpm bundle:prepare && tauri build --debug --no-bundle --config src-tauri/release.json",
+    "bundle:windows": "pnpm bundle:prepare && tauri build --config src-tauri/release.json"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.0",
@@ -15,7 +19,9 @@
     "zustand": "^5.0.8"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.1.17",
+    "@tauri-apps/cli": "2",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.1.1",

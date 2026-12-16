@@ -7,3 +7,9 @@ publish = false
 
 [dependencies]
 project-schema.workspace = true
+glyphon = "0.8"
+cosmic-text = "0.12"
+fontdb = "0.16"
+ttf-parser = "0.20"
+wgpu = "24"
+bytemuck = { version = "1", features = ["derive"] }

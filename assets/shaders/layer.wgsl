@@ -1,44 +1,26 @@
-// Layer pass.
-// Draws a textured layer (image, video plane or pre-comp result) with the
-// layer transform and opacity. Blending is performed by the fixed-function
-// blend unit selected from the schema blend mode.
-
-struct LayerParams {
-    // 0 = solid colour, 1 = texture
-    mode: u32,
-    _padding: vec3<u32>,
-    color: vec4<f32>,
-};
-
-@group(1) @binding(0) var<uniform> layer: LayerParams;
-@group(1) @binding(1) var layer_texture: texture_2d<f32>;
-@group(1) @binding(2) var layer_sampler: sampler;
-
-// Rotate, scale and translate a UV coordinate around the centre.
-fn apply_transform(uv: vec2<f32>) -> vec2<f32> {
-    let centered = uv - vec2<f32>(0.5);
-    let scaled = centered / max(layer_transform.scale, vec2<f32>(0.0001));
-    let cos_r = cos(layer_transform.rotation);
-    let sin_r = sin(layer_transform.rotation);
-    let rotated = vec2<f32>(
-        scaled.x * cos_r - scaled.y * sin_r,
-        scaled.x * sin_r + scaled.y * cos_r
-    );
-    return rotated + vec2<f32>(0.5) + layer_transform.translation;
-}
-
 @fragment
 fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
-    var color = layer.color.rgb;
-    var alpha = layer.color.a;
-
-    if layer.mode == 1u {
-        let uv = apply_transform(in.uv);
-        let sampled = textureSample(layer_texture, layer_sampler, uv);
-        color = sampled.rgb;
-        alpha = sampled.a;
+    let aspect = vec2<f32>(globals.aspect_ratio, 1.0);
+    let p = (in.uv - 0.5 - params.transform.xy) * aspect;
+    let c = cos(params.effects.x);
+    let s = sin(params.effects.x);
+    let uv = vec2<f32>(c*p.x+s*p.y, -s*p.x+c*p.y) / aspect / params.transform.zw + 0.5;
+    var src = params.color;
+    if params.options.x == 1.0 {
+        src = textureSample(source_texture, linear_sampler, uv);
+    } else if params.options.x == 2.0 {
+        src = vec4<f32>(nv12_to_linear(textureSample(source_texture, linear_sampler, uv).r,
+            textureSample(auxiliary, linear_sampler, uv).rg), 1.0);
     }
-
-    alpha = alpha * layer_transform.opacity;
-    return vec4<f32>(color * alpha, alpha);
+    if params.effects.w < 0.5 { src = vec4<f32>(src.rgb * src.a, src.a); }
+    src *= params.effects.y;
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) { src = vec4<f32>(0.0); }
+    if params.effects.z > 0.5 {
+        let dst = textureSample(backdrop, linear_sampler, in.uv);
+        let product = src.rgb * dst.rgb;
+        var blended = select(2.0*product, vec3<f32>(src.a*dst.a)-2.0*(dst.a-dst.rgb)*(src.a-src.rgb), 2.0*dst.rgb > vec3<f32>(dst.a));
+        if params.effects.z > 1.5 { blended = product; }
+        return vec4<f32>(src.rgb*(1.0-dst.a)+dst.rgb*(1.0-src.a)+blended, src.a+dst.a*(1.0-src.a));
+    }
+    return src;
 }

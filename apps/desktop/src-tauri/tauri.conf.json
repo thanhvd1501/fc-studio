@@ -5,7 +5,7 @@
   "identifier": "com.musicvisualizer.studio",
   "build": {
     "beforeDevCommand": "pnpm dev",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://127.0.0.1:1420",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"
   },
@@ -21,14 +21,43 @@
         "center": true,
         "resizable": true,
         "transparent": true,
-        "backgroundColor": [0, 0, 0, 0]
+        "backgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ]
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "capabilities": [
+        {
+          "identifier": "viewport-events",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "core:event:allow-listen",
+            "core:event:allow-unlisten"
+          ]
+        }
+      ]
     }
   },
   "bundle": {
-    "active": false
+    "active": true,
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../../../assets/shaders/": "assets/shaders/",
+      "../../../assets/backgrounds/": "assets/backgrounds/",
+      "../../../assets/presets/": "assets/presets/"
+    }
   }
 }

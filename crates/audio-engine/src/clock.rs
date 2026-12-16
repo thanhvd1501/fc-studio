@@ -32,7 +32,18 @@ impl MasterClock {
         }
     }
     pub fn play(&self) {
-        self.transport.fetch_or(PLAYING, Ordering::AcqRel);
+        let mut state = self.transport.load(Ordering::Acquire);
+        while state & PLAYING == 0 && (state & FRAME_MASK) < self.duration_frames {
+            match self.transport.compare_exchange_weak(
+                state,
+                state | PLAYING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(current) => state = current,
+            }
+        }
     }
     pub fn pause(&self) {
         self.transport.fetch_and(!PLAYING, Ordering::AcqRel);
@@ -45,7 +56,12 @@ impl MasterClock {
         let mut old = self.transport.load(Ordering::Acquire);
         loop {
             let generation = old.wrapping_add(GENERATION_STEP) & GENERATION_MASK;
-            let next = (old & PLAYING) | generation | frame;
+            let playing = if frame == self.duration_frames {
+                0
+            } else {
+                old & PLAYING
+            };
+            let next = playing | generation | frame;
             match self.transport.compare_exchange_weak(
                 old,
                 next,
@@ -82,7 +98,7 @@ impl MasterClock {
     }
     /// Called only after a matching PCM frame has been consumed. A concurrent
     /// seek or pause wins, and old queued samples cannot move the new cursor.
-    pub(crate) fn commit_frame(&self, generation: u64, frame: u64) {
+    pub(crate) fn commit_frame(&self, generation: u64, frame: u64) -> bool {
         let mut old = self.transport.load(Ordering::Acquire);
         let frame = frame.min(self.duration_frames);
         while old & GENERATION_MASK == generation && old & PLAYING != 0 {
@@ -98,10 +114,11 @@ impl MasterClock {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
-                Ok(_) => return,
+                Ok(_) => return true,
                 Err(current) => old = current,
             }
         }
+        false
     }
 }
 impl Default for MasterClock {

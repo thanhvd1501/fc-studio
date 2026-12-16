@@ -1,29 +1,20 @@
-use media_decoder::video::{ExportDecoder, FfmpegSidecar, FrameRate, PreviewDecoder, VideoSource};
+mod support;
+
+use media_decoder::video::{ExportDecoder, FrameRate, PreviewDecoder, VideoSource};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-fn test_tools() -> Option<FfmpegSidecar> {
-    let explicit = std::env::var_os("FC_STUDIO_FFMPEG").map(PathBuf::from);
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let candidates = explicit.into_iter().chain([
-        root.join(".tools/ffmpeg/ffmpeg.exe"),
-        root.join(".tools/ffmpeg/ffmpeg"),
-    ]);
-    candidates
-        .into_iter()
-        .find(|path| path.is_file())
-        .and_then(|path| FfmpegSidecar::with_path(path).ok())
-}
-
 fn temp_file(suffix: &str) -> PathBuf {
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
     std::env::temp_dir().join(format!(
-        "fc-media-decoder-{}-{nonce}.{suffix}",
+        "fc-media-decoder-{}-{nonce}-{sequence}.{suffix}",
         std::process::id()
     ))
 }
@@ -85,7 +76,7 @@ fn fixture(ffmpeg: &Path) -> Option<PathBuf> {
 
 #[test]
 fn export_emits_exact_cfr_frame_count_and_nv12_planes() {
-    let Some(sidecar) = test_tools() else {
+    let Some(sidecar) = support::test_sidecar() else {
         eprintln!("skipped: ffmpeg.exe and ffprobe.exe are not bundled; set FC_STUDIO_FFMPEG to run the integration test");
         return;
     };
@@ -136,13 +127,16 @@ fn wait_until(mut predicate: impl FnMut() -> bool) {
 
 #[test]
 fn preview_prefetches_four_frames_and_loops_without_a_gap() {
-    let Some(sidecar) = test_tools() else {
+    let Some(sidecar) = support::test_sidecar() else {
         eprintln!("skipped: install FFmpeg sidecars or set FC_STUDIO_FFMPEG");
         return;
     };
     let path = fixture(sidecar.ffmpeg_path()).expect("create indexed lossless video");
     let preview = PreviewDecoder::open(sidecar, VideoSource::file(&path).unwrap(), true)
         .expect("open preview");
+    preview.request_frame(0).unwrap();
+    wait_until(|| preview.newest_frame_shared().unwrap().is_some());
+    let retained = preview.newest_frame_shared().unwrap().unwrap();
     for index in 0..60u64 {
         assert_eq!(preview.request_frame(index).unwrap(), index);
         wait_until(|| {
@@ -161,6 +155,8 @@ fn preview_prefetches_four_frames_and_loops_without_a_gap() {
         assert!(frame.y[0].abs_diff(16 + (index % 30) as u8 * 6) <= 1);
         assert!(preview.last_error().unwrap().is_none());
     }
+    assert_eq!(retained.frame_index, 0);
+    assert!(retained.y.iter().all(|value| value.abs_diff(16) <= 1));
     assert!(preview.process_starts() <= 2, "normal playback and EOF looping must retain the process, with at most one hardware fallback");
     preview.request_frame(200).unwrap();
     preview.request_frame(2).unwrap();
@@ -175,22 +171,17 @@ fn preview_prefetches_four_frames_and_loops_without_a_gap() {
 
 #[test]
 fn repeated_and_advancing_live_requests_do_not_starve_decoder_startup() {
-    let Some(sidecar) = test_tools() else {
+    let Some(sidecar) = support::test_sidecar() else {
         eprintln!("skipped: install FFmpeg sidecars or set FC_STUDIO_FFMPEG");
         return;
     };
     let path = fixture(sidecar.ffmpeg_path()).expect("create indexed lossless video");
     let preview = PreviewDecoder::open(sidecar, VideoSource::file(&path).unwrap(), true).unwrap();
-    let mut produced_while_requesting = false;
-    for _ in 0..100 {
+    wait_until(|| {
         preview.request_frame(0).unwrap();
-        produced_while_requesting |= preview.newest_frame().unwrap().is_some();
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        produced_while_requesting,
-        "repeated same-target requests must let startup finish"
-    );
+        assert!(preview.last_error().unwrap().is_none());
+        preview.newest_frame().unwrap().is_some()
+    });
     let mut observed = 0;
     for frame in 0..60 {
         preview.request(frame * 1_000 / 60).unwrap();
@@ -213,7 +204,7 @@ fn repeated_and_advancing_live_requests_do_not_starve_decoder_startup() {
 
 #[test]
 fn looped_export_and_fractional_fps_have_exact_output_counts() {
-    let Some(sidecar) = test_tools() else {
+    let Some(sidecar) = support::test_sidecar() else {
         eprintln!("skipped: install FFmpeg sidecars or set FC_STUDIO_FFMPEG");
         return;
     };
@@ -251,7 +242,7 @@ fn looped_export_and_fractional_fps_have_exact_output_counts() {
 
 #[test]
 fn uneven_vfr_loop_uses_same_absolute_timeline_in_preview_and_export() {
-    let Some(sidecar) = test_tools() else {
+    let Some(sidecar) = support::test_sidecar() else {
         eprintln!("skipped: install FFmpeg sidecars or set FC_STUDIO_FFMPEG");
         return;
     };

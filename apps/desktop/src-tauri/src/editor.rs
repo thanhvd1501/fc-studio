@@ -1,0 +1,395 @@
+use project_schema::{AppError, Project};
+use std::{sync::Mutex, time::Instant};
+use tauri::{
+    ipc::{Channel, InvokeResponseBody, IpcResponse},
+    State,
+};
+
+pub struct EditorState(pub Mutex<Session>);
+pub struct Session {
+    pub project: Project,
+    pub audio: Option<std::sync::Arc<audio_engine::MasterClock>>,
+    pub audio_settings: Option<std::sync::mpsc::Sender<project_schema::AudioSettings>>,
+    pub peaks: Vec<(f32, f32)>,
+    pub analysis: Option<audio_engine::AudioFrameTable>,
+    pub filtered_analysis: Option<audio_engine::AudioFrameTable>,
+    pub samples: std::sync::Arc<Vec<f32>>,
+    pub position: u32,
+    pub playing: bool,
+    pub tick: Instant,
+    pub sent: Instant,
+    pub channel: Option<Channel<EditorPacket>>,
+}
+impl Default for EditorState {
+    fn default() -> Self {
+        Self(Mutex::new(Session {
+            project: Project::default(),
+            audio: None,
+            audio_settings: None,
+            peaks: Vec::new(),
+            analysis: None,
+            filtered_analysis: None,
+            samples: Default::default(),
+            position: 0,
+            playing: false,
+            tick: Instant::now(),
+            sent: Instant::now(),
+            channel: None,
+        }))
+    }
+}
+#[derive(specta::Type)]
+#[specta(type = specta_typescript::Unknown)]
+pub struct EditorPacket(Vec<u8>);
+impl IpcResponse for EditorPacket {
+    fn body(self) -> tauri::Result<InvokeResponseBody> {
+        Ok(self.0.into())
+    }
+}
+impl Session {
+    pub fn frame(&mut self, fps: f32) {
+        let now = Instant::now();
+        let duration = self
+            .project
+            .compositions
+            .iter()
+            .find(|c| c.id == self.project.main_composition_id)
+            .map_or(0, |c| c.duration_ms);
+        if let Some(audio) = &self.audio {
+            self.position = audio.current_time_ms() as u32;
+            self.playing = audio.is_playing();
+        } else if self.playing {
+            self.position = self
+                .position
+                .saturating_add(now.duration_since(self.tick).as_millis() as u32)
+                .min(duration);
+        }
+        if self.position >= duration {
+            self.playing = false;
+        }
+        self.tick = now;
+        if now.duration_since(self.sent).as_secs_f64() < 1.0 / 60.0 {
+            return;
+        }
+        self.sent = now;
+        if let Some(channel) = &self.channel {
+            let mut packet = Vec::with_capacity(16);
+            packet.extend(self.position.to_le_bytes());
+            let start = self.position as usize * 48 * 2;
+            let end = (start + 1600).min(self.samples.len());
+            let mut vu = [0f32; 2];
+            if self.playing && start < end {
+                for pair in self.samples[start..end].chunks_exact(2) {
+                    vu[0] = vu[0].max(pair[0].abs());
+                    vu[1] = vu[1].max(pair[1].abs());
+                }
+            }
+            packet.extend(vu[0].to_le_bytes());
+            packet.extend(vu[1].to_le_bytes());
+            packet.extend(fps.to_le_bytes());
+            if channel.send(EditorPacket(packet)).is_err() {
+                self.channel = None;
+            }
+        }
+    }
+}
+#[tauri::command]
+#[specta::specta]
+pub fn editor_connect(
+    events: Channel<EditorPacket>,
+    state: State<'_, EditorState>,
+) -> Result<Project, AppError> {
+    let mut s = state
+        .0
+        .lock()
+        .map_err(|_| AppError::new("editor", "Editor unavailable"))?;
+    s.channel = Some(events);
+    Ok(s.project.clone())
+}
+#[tauri::command]
+#[specta::specta]
+pub fn editor_update(project: Project, state: State<'_, EditorState>) -> Result<(), AppError> {
+    project.validate()?;
+    let mut s = state
+        .0
+        .lock()
+        .map_err(|_| AppError::new("editor", "Editor unavailable"))?;
+    if project.audio_settings.track.is_some()
+        && project.audio_settings.eq_bands != s.project.audio_settings.eq_bands
+        && !s.samples.is_empty()
+    {
+        let pcm = audio_engine::AudioBuffer::new(s.samples.as_ref().clone())?;
+        s.filtered_analysis =
+            audio_engine::AudioFrameTable::filtered(&pcm, &project.audio_settings)?;
+    }
+    if let Some(tx) = s
+        .audio_settings
+        .as_ref()
+        .filter(|_| project.audio_settings != s.project.audio_settings)
+    {
+        tx.send(project.audio_settings.clone())
+            .map_err(|_| AppError::new("audio", "Audio worker stopped"))?;
+    }
+    if project.audio_settings.track.is_none() {
+        s.audio = None;
+        s.audio_settings = None;
+        s.samples = Default::default();
+        s.peaks.clear();
+        s.analysis = None;
+        s.filtered_analysis = None;
+    }
+    s.project = project;
+    Ok(())
+}
+#[tauri::command]
+#[specta::specta]
+pub fn editor_transport(
+    position: u32,
+    playing: bool,
+    state: State<'_, EditorState>,
+) -> Result<(), AppError> {
+    let mut s = state
+        .0
+        .lock()
+        .map_err(|_| AppError::new("editor", "Editor unavailable"))?;
+    let duration = s
+        .project
+        .compositions
+        .iter()
+        .find(|c| c.id == s.project.main_composition_id)
+        .map_or(0, |c| c.duration_ms);
+    if let Some(audio) = &s.audio {
+        audio.seek_ms(position.min(duration) as u64);
+        if playing {
+            audio.play();
+        } else {
+            audio.pause();
+        }
+    }
+    s.position = position.min(duration);
+    s.playing = playing;
+    s.tick = Instant::now();
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn editor_audio(
+    source: String,
+    state: State<'_, EditorState>,
+) -> Result<(u32, bool, Vec<(f32, f32)>), AppError> {
+    let track = tauri::async_runtime::spawn_blocking(move || {
+        if source.starts_with("https://") || source.starts_with("http://") {
+            audio_engine::load_url(&source)
+        } else {
+            audio_engine::load_file(&source)
+        }
+    })
+    .await
+    .map_err(|e| AppError::new("audio", e.to_string()))??;
+    let analysis = audio_engine::AudioFrameTable::compute(&track.audio)?;
+    let peaks = audio_engine::WaveformPeaks::compute_with_levels(&track.audio, &[1024])?;
+    let values: Vec<_> = peaks
+        .levels
+        .first()
+        .map(|l| l.peaks.iter().map(|p| (p.min, p.max)).collect())
+        .unwrap_or_default();
+    let duration = u32::try_from(track.audio.duration_ms())
+        .map_err(|_| AppError::validation("Track too long"))?;
+    let clock = std::sync::Arc::new(audio_engine::MasterClock::from_duration_frames(
+        track.audio.frames() as u64,
+    ));
+    let worker_clock = clock.clone();
+    let settings = state
+        .0
+        .lock()
+        .map_err(|_| AppError::new("editor", "Editor unavailable"))?
+        .project
+        .audio_settings
+        .clone();
+    let filtered = audio_engine::AudioFrameTable::filtered(&track.audio, &settings)?;
+    let samples = std::sync::Arc::new(track.audio.into_samples());
+    let stored_samples = samples.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<project_schema::AudioSettings>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        match audio_engine::PlaybackEngine::try_new(samples, worker_clock) {
+            Ok(audio) => {
+                let _ = ready_tx.send(Ok(()));
+                while let Ok(settings) = rx.recv() {
+                    if audio.set_eq(&settings).is_err() {
+                        break;
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = ready_tx.send(Err(e));
+            }
+        }
+    });
+    ready_rx
+        .recv()
+        .map_err(|_| AppError::new("audio", "Audio worker stopped"))??;
+    let mut s = state
+        .0
+        .lock()
+        .map_err(|_| AppError::new("editor", "Editor unavailable"))?;
+    tx.send(s.project.audio_settings.clone())
+        .map_err(|_| AppError::new("audio", "Audio worker stopped"))?;
+    s.audio_settings = Some(tx);
+    s.audio = Some(clock);
+    s.filtered_analysis = if settings.eq_bands == s.project.audio_settings.eq_bands {
+        filtered
+    } else {
+        audio_engine::AudioFrameTable::filtered(
+            &audio_engine::AudioBuffer::new(stored_samples.as_ref().clone())?,
+            &s.project.audio_settings,
+        )?
+    };
+    s.samples = stored_samples;
+    s.position = 0;
+    s.playing = false;
+
+    s.peaks = values.clone();
+    s.analysis = Some(analysis);
+    Ok((duration, track.lrc.is_some(), values))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn forty_layers_scrub_and_trim_remain_valid() {
+        let mut p = Project::default();
+        p.compositions[0].layers = (0..40)
+            .map(|i| project_schema::Layer {
+                id: format!("clip-{i}"),
+                start_ms: i * 100,
+                end_ms: 10000 + i * 100,
+                ..Default::default()
+            })
+            .collect();
+        p.validate().unwrap();
+        for frame in 0..600 {
+            assert!(render_engine::graph::plan_frame(&p, frame, None).is_ok());
+        }
+        p.compositions[0].layers[20].start_ms = 500;
+        p.compositions[0].layers[20].end_ms = 700;
+        p.validate().unwrap();
+        assert!(render_engine::graph::plan_frame(&p, 60, None).is_ok());
+    }
+    #[test]
+    fn transport_stops_at_end() {
+        let state = EditorState::default();
+        let mut s = state.0.lock().unwrap();
+        s.project.compositions[0].duration_ms = 1;
+        s.playing = true;
+        s.tick = Instant::now() - std::time::Duration::from_millis(10);
+        s.frame(60.0);
+        assert_eq!(s.position, 1);
+        assert!(!s.playing);
+    }
+}
+
+#[derive(Default)]
+pub struct MicState(pub Mutex<Option<std::sync::mpsc::Sender<()>>>);
+#[tauri::command]
+#[specta::specta]
+pub fn editor_mic_stop(state: State<'_, MicState>) -> Result<(), AppError> {
+    if let Some(tx) = state
+        .0
+        .lock()
+        .map_err(|_| AppError::new("mic", "Capture unavailable"))?
+        .as_ref()
+    {
+        let _ = tx.send(());
+    }
+    Ok(())
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn editor_mic(
+    app: tauri::AppHandle,
+    state: State<'_, MicState>,
+) -> Result<String, AppError> {
+    use tauri::Manager;
+    let directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::new("mic", e.to_string()))?
+        .join("recordings");
+    let (tx, rx) = std::sync::mpsc::channel();
+    {
+        let mut slot = state
+            .0
+            .lock()
+            .map_err(|_| AppError::new("mic", "Capture unavailable"))?;
+        if slot.is_some() {
+            return Err(AppError::new("mic", "Already recording"));
+        }
+        *slot = Some(tx);
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<String, AppError> {
+        use std::io::{Seek, Write};
+        let mut capture =
+            audio_engine::CaptureEngine::try_new(audio_engine::CaptureSource::Microphone, 96000)?;
+        std::fs::create_dir_all(&directory).map_err(|e| AppError::new("mic", e.to_string()))?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| AppError::new("mic", e.to_string()))?
+            .as_nanos();
+        let path = directory.join(format!("mic-{stamp}.wav"));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| AppError::new("mic", e.to_string()))?;
+        let write_result = (|| -> std::io::Result<()> {
+            file.write_all(&[0u8; 44])?;
+            let mut buffer = [0f32; 4096];
+            let mut bytes = 0u32;
+            let start = Instant::now();
+            loop {
+                let count = capture.read_interleaved(&mut buffer);
+                for sample in &buffer[..count] {
+                    file.write_all(&((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())?;
+                }
+                bytes += (count * 2) as u32;
+                if capture.stream_error() {
+                    return Err(std::io::Error::other("Microphone disconnected"));
+                }
+                if rx.try_recv().is_ok() || start.elapsed().as_secs() >= 600 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let rate = capture.sample_rate();
+            file.rewind()?;
+            file.write_all(b"RIFF")?;
+            file.write_all(&(bytes + 36).to_le_bytes())?;
+            file.write_all(b"WAVEfmt ")?;
+            file.write_all(&16u32.to_le_bytes())?;
+            file.write_all(&1u16.to_le_bytes())?;
+            file.write_all(&2u16.to_le_bytes())?;
+            file.write_all(&rate.to_le_bytes())?;
+            file.write_all(&(rate * 4).to_le_bytes())?;
+            file.write_all(&4u16.to_le_bytes())?;
+            file.write_all(&16u16.to_le_bytes())?;
+            file.write_all(b"data")?;
+            file.write_all(&bytes.to_le_bytes())?;
+            file.sync_all()
+        })();
+        drop(file);
+        if let Err(e) = write_result {
+            let _ = std::fs::remove_file(&path);
+            return Err(AppError::new("mic", e.to_string()));
+        }
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| AppError::new("mic", e.to_string()));
+    if let Ok(mut slot) = state.0.lock() {
+        *slot = None;
+    }
+    result?
+}

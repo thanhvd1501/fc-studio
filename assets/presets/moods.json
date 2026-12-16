@@ -1,0 +1,38 @@
+[
+  {
+    "name": "Velvet Dusk",
+    "background": "#171b2e",
+    "primary": "#9a8cdd",
+    "secondary": "#5b8ca8",
+    "accent": "#efb4be",
+    "text": "#fff1e6",
+    "glow": "#a89be0"
+  },
+  {
+    "name": "Midnight Neon",
+    "background": "#080d19",
+    "primary": "#23edda",
+    "secondary": "#975cff",
+    "accent": "#ff4caa",
+    "text": "#ffffff",
+    "glow": "#23edda"
+  },
+  {
+    "name": "Golden Hour",
+    "background": "#24170f",
+    "primary": "#ffc46b",
+    "secondary": "#dd7856",
+    "accent": "#fff0a6",
+    "text": "#fff9ed",
+    "glow": "#ffb857"
+  },
+  {
+    "name": "Glacier",
+    "background": "#101d28",
+    "primary": "#a6dafa",
+    "secondary": "#4f798a",
+    "accent": "#e3f6af",
+    "text": "#fafbff",
+    "glow": "#80deff"
+  }
+]

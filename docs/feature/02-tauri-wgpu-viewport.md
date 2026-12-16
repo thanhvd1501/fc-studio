@@ -6,7 +6,7 @@ This feature establishes the Windows host surface used by the preview. A native 
 
 The desktop backend creates a transparent Tauri window with a transparent WebView2. On Windows, the renderer starts on Tauri setup, obtains the main host HWND, and creates an unsafe raw-handle wgpu surface. It creates its wgpu::Instance with wgpu::Backends::DX12 (no backend fallback for this preview path), selects a compatible DX12 adapter/device and presents a swap chain to that host HWND. The composition order is:
 
-1. DX12 render target fills the client area and draws the animated gradient test shader only inside the last accepted viewport rectangle.
+1. DX12 render target fills the client area and presents the render graph output only inside the last accepted viewport rectangle.
 2. Transparent WebView2 is positioned over the same client area. Its root background and the center viewport are transparent, so native pixels remain visible.
 3. Top bar, left panel, bottom timeline and right inspector are opaque/interactive HTML surfaces. Menus are DOM elements with a higher stacking context and remain clickable over the native preview.
 
@@ -47,17 +47,18 @@ The overlay test card and the aspect menu are siblings of `viewport-frame`, not 
 
 ## Tauri command surface
 
-The desktop backend exposes one discrete control-plane command, generated into src/types/bindings.ts:
+The viewport uses one discrete control-plane command, generated into src/types/bindings.ts:
 
 - set_viewport_rect(rect: ViewportRect): validate and publish the latest logical viewport to the renderer. It resolves on success and returns a command error if validation or shared state access fails.
 
-Renderer setup is handled during native window setup; surface resize and recoverable Lost/Outdated frames are handled on the render thread. A terminal renderer error is emitted as viewport-renderer-error. A scale-factor change is emitted as viewport-scale-changed. There are no other frontend commands in this part. Per-frame data is not sent over JSON IPC; the gradient animation is driven by a Rust/wgpu time uniform.
+Renderer setup is handled during native window setup; surface resize and recoverable Lost/Outdated frames are handled on the render thread. A terminal renderer error is emitted as viewport-renderer-error. A scale-factor change is emitted as viewport-scale-changed. There are no other frontend commands in this part. Per-frame data is not sent over JSON IPC; the render graph consumes a native frame index and time uniform.
 
 The Rust binding registry uses `specta 2.0.0-rc.28`, `tauri-specta 2.0.0-rc.29` and `specta-typescript 0.0.15`. Regenerate with `cargo run -p desktop --bin export-bindings`; the generated `setViewportRect` wrapper invokes the native command and returns a status-tagged `Result` containing `AppError` on failure. `ViewportRect` is registered explicitly. The geometry helper checks its object with `satisfies ViewportRect`, preserving the finite numeric values it constructs.
 
-## Animated gradient shader
+## Render graph preview
 
-The smoke shader is a small WGSL vertex/fragment pair. The fragment computes a time-varying two-colour gradient; a physical-pixel scissor rectangle confines draw calls to the viewport. A fixed-step animation frame counter supplies seconds as frame/120. Presentation uses FIFO when supported and the uniform never touches React state, React effects or the DOM. The viewport command updates shared geometry; the render thread derives the scissor rectangle from the latest accepted value. This path is deliberately a compositing probe, not the final video renderer.
+The render thread creates the Part 05 graph on the surface device. Its HDR targets follow the accepted physical viewport size. The output pass clears the surface, then presents the ACES result inside that viewport. The starter scene uses a procedural depth background. Each presented frame advances the composition frame index. Shader compilation errors reach the existing renderer error listener while presentation continues.
+
 
 ## Avoiding Win32 Airspace failures
 
@@ -70,12 +71,14 @@ The smoke shader is a small WGSL vertex/fragment pair. The fragment computes a t
 
 ## Manual smoke test
 
-1. Start the desktop app on Windows 10/11 with WebView2 installed. The app should open quickly with a transparent center and a moving gradient visible behind it.
-2. Drag the left/right splitters and the bottom timeline edge. The gradient must stay aligned to the center rectangle with no black flash, tearing or one-frame jump.
-3. Select each aspect mode (16:9, 9:16, 1:1, FIT). Verify the clipped gradient follows the new rectangle and panels remain clickable. The gradient must stay centred in the stage and keep the selected ratio: 16:9 and 1:1 are wider than tall, 9:16 is taller than wide, FIT fills the stage. In the Inspector, the Viewport readout must change shape with each mode, not just its label.
-4. Open the test dropdown over the center. Its menu must be visually above the gradient and each item must respond to a click.
-5. Move the window between monitors configured at 100%, 125% and 150%. Resize while crossing the boundary. Check that the viewport origin/size and gradient edges remain aligned.
-6. Toggle maximize/restore and minimize/restore. Confirm that a zero-sized or hidden center does not panic and that the gradient resumes after restore.
+For development, run `pnpm --dir apps/desktop dev` from the repository root and then `cargo run -p desktop --bin desktop` in another terminal. Vite and the Tauri dev URL both use `127.0.0.1:1420`.
+
+1. Start the desktop app on Windows 10/11 with WebView2 installed. The app should open quickly with a transparent center and a moving background visible behind it.
+2. Drag the left/right splitters and the bottom timeline edge. The preview must stay aligned to the center rectangle with no black flash, tearing or one-frame jump.
+3. Select each aspect mode (16:9, 9:16, 1:1, FIT). Verify the clipped preview follows the new rectangle and panels remain clickable. The preview must stay centred in the stage and keep the selected ratio: 16:9 is wider than tall, 1:1 is square, 9:16 is taller than wide, FIT fills the stage. In the Inspector, the Viewport readout must change shape with each mode, not just its label.
+4. Open the test dropdown over the center. Its menu must be visually above the preview and each item must respond to a click.
+5. Move the window between monitors configured at 100%, 125% and 150%. Resize while crossing the boundary. Check that the viewport origin/size and preview edges remain aligned.
+6. Toggle maximize/restore and minimize/restore. Confirm that a zero-sized or hidden center does not panic and that the preview resumes after restore.
 7. Check that the status area reports the current DPI and surfaces any terminal renderer error.
 8. In 9:16 mode, open the overlay test card and press "Test click". The card overlaps the DX12 preview rectangle, and the click must be received by the WebView rather than the native surface.
 
@@ -85,29 +88,40 @@ From the repository root:
 
     cargo check --workspace
     cargo test --workspace
-    pnpm --dir apps/desktop typecheck
+    pnpm typecheck
 
 The first two commands validate the Rust contract, command wiring and renderer code. The frontend command validates strict TypeScript against generated bindings. Run the manual smoke test on a Windows machine with at least two monitors (100%/125%/150%) before marking the feature complete.
 
-Windows compilation uses the wgpu 24 API: adapter lookup returns an `Option`, `request_device` receives its trace-path argument separately, and render attachments have no `depth_slice` field. Tauri's native window exposes `hwnd()` directly. The authored `src-tauri/icons/icon.ico` supplies the Windows executable resource required by `tauri-build`, including when packaging is disabled; it is not an FFmpeg sidecar asset.
+Windows compilation uses the wgpu 24 API: adapter lookup returns an `Option`, `request_device` receives its trace-path argument separately, and render attachments have no `depth_slice` field. Tauri's native window exposes `hwnd()` directly. The authored `src-tauri/icons/icon.ico` supplies the Windows executable resource required by `tauri-build`, including during development; it is not an FFmpeg sidecar asset.
+
+### Windows smoke result
+
+On a 1440 x 900 client at 100% DPI, the running desktop app reported an 884 x 497.25 CSS-pixel frame in 16:9 mode. Selecting FIT updated the aspect control. WebView hit-testing resolved to a menu item where it overlapped the frame. Eight samples of the same preview pixel from the composited desktop changed over time, confirming visible animation. Capture the final desktop image with layered windows included when repeating this check.
+
+Geometry checks covered all four aspect modes at 100%, 125% and 150%. Physical monitor transitions and presentation rate still require a multi-monitor and refresh-rate test.
+
+## DPI transitions and event permissions
+
+The main WebView has event listen and unlisten permissions. Each native scale-change notification schedules a fresh DOM measurement. The resolution media query re-arms with the current devicePixelRatio after every change, including consecutive moves from 100% to 125% to 150%. React releases event subscriptions on unmount, including subscriptions whose registration finishes after cleanup.
+
+The geometry command carries fractional CSS coordinates and signed origins through IPC. Only the Inspector readout rounds for display. Rust applies scaling and clamps the resulting physical edges to the actual surface.
 
 ## Docs cũ đã cập nhật
 
-No Part 01 Rust code, struct, `Cargo.toml` entry or Tauri command was changed by the aspect-constrained layout work. `ViewportRect`, `project-schema` and the `set_viewport_rect` command are unchanged, so `docs/feature/01-workspace-schema.md` stays accurate as written and needs no revision.
+Part 01 needs no revision. The shared schema, Cargo manifests, command signature and generated bindings are unchanged.
 
-The changes in this pass are frontend-only and confined to `apps/desktop`:
+The Export button opens the Part 06 render queue. The generated desktop bindings include project loading, enqueue and cancellation commands. A per-job binary Tauri Channel carries status, percentage and fps. The viewport and export use independent GPU devices and clocks.
 
-| File | Change |
-| --- | --- |
-| `apps/desktop/src/viewportGeometry.ts` | Added the pure `aspectFrame()` helper and the `AspectFrame` type |
-| `apps/desktop/src/App.tsx` | Split the preview into a watched `viewport-zone` and a constrained `viewport-frame`; publish the frame rectangle |
-| `apps/desktop/src/styles.css` | Centred the frame in the stage and moved the frame-relative overlays to the stage |
+## Part 07 editor integration
 
-No generated binding changed: `ViewportRect` keeps the same shape, so `apps/desktop/src/types/bindings.ts` is byte-identical and `cargo run -p desktop --bin export-bindings` is not required.
+The Timeline placeholder is replaced by Canvas tracks and discrete layer controls. Inspector visibility and AudioLibrary participate in the existing viewport layout. Renderer frame planning reads EditorState instead of a fixed default project, and time follows editor transport (MasterClock when audio is loaded). The editor binary channel is documented in feature 07; viewport commands remain unchanged.
 
+The completed Studio controls include three Master Presets, five workspace panels, live Canvas meters and project status. Mic capture is controlled by editor_mic/editor_mic_stop. Viewport measurements react to Inspector visibility changes.
 
+## Part 08 integration
 
+Preview resolves the active background, image and video layers through the native media cache. The renderer releases the editor lock before media preparation and GPU submission. The Part 08 scene and director run in the shared HDR graph.
 
+## Part 10 integration
 
-
-
+Open **Canvas · Preview** below the Inspector tabs for the viewport readout. `validate_code` reports WGSL errors to the editor. The renderer compiles a candidate layer pipeline before replacing the active one. `analyze_media` runs on a worker and emits discrete `ai-progress` events. The binary viewport and audio packets stay unchanged. See [Part 10](10-inspector-ai-packaging.md).

@@ -1,223 +1,199 @@
-//! Lock-free real-time output for canonical stereo `f32` samples.
-//!
-//! The cpal callback owns only the consumer half of a preallocated SPSC ring.
-//! It never allocates, takes a lock, formats data, or performs I/O.  A small
-//! control worker fills that ring outside the audio thread and handles seek
-//! requests.
-use crate::clock::MasterClock;
+use crate::{
+    clock::MasterClock,
+    filters::{EqChain, EqRoute},
+    SAMPLE_RATE,
+};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use project_schema::{AppError, AudioSettings};
 use ringbuf::{
-    traits::{Consumer, Producer, Split},
+    traits::{Consumer, Observer, Producer, Split},
     HeapRb,
 };
-use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc,
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
 };
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
-const CONTROL_NONE: u64 = u64::MAX;
-const RING_SECONDS: usize = 1;
-
-fn output_error(message: impl Into<String>) -> project_schema::AppError {
-    project_schema::AppError::new("audio_output", message)
+#[derive(Clone, Copy)]
+struct OutputFrame {
+    generation: u64,
+    next: u64,
+    dry: [f32; 2],
+    stereo: [f32; 2],
 }
 
-/// A CPAL output stream fed by an allocation-free callback.
+fn output_error(error: impl ToString) -> AppError {
+    AppError::new("audio_output", error.to_string())
+}
+
 pub struct PlaybackEngine {
     stream: cpal::Stream,
-    running: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
-    seek_request: Arc<AtomicU64>,
-    flush: Arc<AtomicBool>,
-    cursor_frames: Arc<AtomicU64>,
-    source_len_frames: u64,
+    eq_enabled: Arc<AtomicBool>,
+    pending_eq: Arc<Mutex<Option<EqChain>>>,
+    rate: u32,
     clock: Arc<MasterClock>,
     stream_error: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl PlaybackEngine {
-    /// Opens the default output device (WASAPI on Windows) and starts a silent
-    /// stream. The stream becomes audible after [`Self::play`] is called.
-    ///
-    /// `samples` must be interleaved stereo samples at 48 kHz. The caller owns
-    /// the buffer for the lifetime of this engine through the returned `Arc`.
-    pub fn try_new(
-        samples: Arc<Vec<f32>>,
-        clock: Arc<MasterClock>,
-    ) -> Result<Self, project_schema::AppError> {
+    pub fn try_new(samples: Arc<Vec<f32>>, clock: Arc<MasterClock>) -> Result<Self, AppError> {
         if samples.len() % 2 != 0 {
+            return Err(output_error("expected complete stereo frames"));
+        }
+        if clock.duration_frames() != (samples.len() / 2) as u64 {
             return Err(output_error(
-                "interleaved audio buffer must contain complete stereo frames",
+                "use MasterClock::from_duration_frames with the PCM frame count",
             ));
         }
-        let host = cpal::default_host();
-        let device = host
+        let device = cpal::default_host()
             .default_output_device()
-            .ok_or_else(|| output_error("no default audio output device is available"))?;
-        let supported = device
-            .default_output_config()
-            .map_err(|e| output_error(format!("could not query default output config: {e}")))?;
+            .ok_or_else(|| output_error("no default audio output device"))?;
+        let supported = device.default_output_config().map_err(output_error)?;
         let config: cpal::StreamConfig = supported.clone().into();
+        let rate = config.sample_rate.0;
         let channels = config.channels as usize;
-        if channels == 0 {
-            return Err(output_error("audio device reports zero output channels"));
+        if channels == 0 || rate == 0 {
+            return Err(output_error("invalid device format"));
         }
-        let capacity = (config.sample_rate.0 as usize)
-            .saturating_mul(channels)
-            .saturating_mul(RING_SECONDS)
-            .max(channels * 256);
-        let ring = HeapRb::<f32>::new(capacity);
+        let ring = HeapRb::<OutputFrame>::new((rate as usize / 100).max(1024));
         let (mut producer, mut consumer) = ring.split();
-
-        let running = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(AtomicBool::new(false));
-        let seek_request = Arc::new(AtomicU64::new(CONTROL_NONE));
-        let flush = Arc::new(AtomicBool::new(false));
-        let cursor_frames = Arc::new(AtomicU64::new(0));
         let stream_error = Arc::new(AtomicBool::new(false));
-        let source_len_frames = (samples.len() / 2) as u64;
-
-        let cb_running = Arc::clone(&running);
-        let cb_flush = Arc::clone(&flush);
-        let cb_error = Arc::clone(&stream_error);
-        let err_fn = move |_error: cpal::StreamError| {
-            // The callback's error handler only records a bit. Logging here
-            // would violate the real-time thread contract.
-            cb_error.store(true, Ordering::Release);
-        };
+        let failed = stream_error.clone();
+        let err = move |_| failed.store(true, Ordering::Release);
+        let transport = clock.clone();
+        let eq_enabled = Arc::new(AtomicBool::new(false));
+        let callback_eq = eq_enabled.clone();
+        macro_rules! stream {
+            ($sample:ty) => {
+                device.build_output_stream(
+                    &config,
+                    move |out: &mut [$sample], _| {
+                        render(out, channels, &mut consumer, &transport, &callback_eq)
+                    },
+                    err,
+                    None,
+                )
+            };
+        }
         let stream = match supported.sample_format() {
-            cpal::SampleFormat::F32 => {
-                let run = Arc::clone(&cb_running);
-                let flush = Arc::clone(&cb_flush);
-                device.build_output_stream(
-                    &config,
-                    move |data: &mut [f32], _| {
-                        render_f32(data, channels, &mut consumer, &run, &flush);
-                    },
-                    err_fn,
-                    None,
-                )
-            }
-            cpal::SampleFormat::I16 => {
-                let run = Arc::clone(&cb_running);
-                let flush = Arc::clone(&cb_flush);
-                device.build_output_stream(
-                    &config,
-                    move |data: &mut [i16], _| {
-                        render_i16(data, channels, &mut consumer, &run, &flush);
-                    },
-                    err_fn,
-                    None,
-                )
-            }
-            cpal::SampleFormat::U16 => {
-                let run = Arc::clone(&cb_running);
-                let flush = Arc::clone(&cb_flush);
-                device.build_output_stream(
-                    &config,
-                    move |data: &mut [u16], _| {
-                        render_u16(data, channels, &mut consumer, &run, &flush);
-                    },
-                    err_fn,
-                    None,
-                )
-            }
+            cpal::SampleFormat::F32 => stream!(f32),
+            cpal::SampleFormat::I16 => stream!(i16),
+            cpal::SampleFormat::U16 => stream!(u16),
             format => {
                 return Err(output_error(format!(
-                    "unsupported output sample format: {format:?}"
+                    "unsupported output format {format:?}"
                 )))
             }
         }
-        .map_err(|e| output_error(format!("could not build output stream: {e}")))?;
-        stream
-            .play()
-            .map_err(|e| output_error(format!("could not start output stream: {e}")))?;
+        .map_err(output_error)?;
+        stream.play().map_err(output_error)?;
 
-        // The control worker is deliberately the only producer. Its short
-        // sleeps avoid busy spinning while keeping the ring topped up.
-        let worker_running = Arc::clone(&running);
-        let worker_stop = Arc::clone(&stop);
-        let worker_seek = Arc::clone(&seek_request);
-        let worker_cursor = Arc::clone(&cursor_frames);
-        let worker_clock = Arc::clone(&clock);
-        let source = Arc::clone(&samples);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let pending_eq = Arc::new(Mutex::new(None::<EqChain>));
+        let updates = pending_eq.clone();
+        let transport = clock.clone();
         let worker = thread::Builder::new()
-            .name("audio-output-fill".to_owned())
+            .name("audio-output-fill".into())
             .spawn(move || {
-                while !worker_stop.load(Ordering::Acquire) {
-                    let requested = worker_seek.swap(CONTROL_NONE, Ordering::AcqRel);
-                    if requested != CONTROL_NONE {
-                        worker_cursor.store(requested.min(source_len_frames), Ordering::Release);
+                let mut generation = None;
+                let mut position = 0u64;
+                let mut fraction = 0u64;
+                let end = (samples.len() / 2) as u64;
+                let mut eq = [EqChain::new(), EqChain::new()];
+                while !stopped.load(Ordering::Acquire) {
+                    let (requested, cursor, playing) = transport.snapshot();
+                    if generation != Some(requested) {
+                        generation = Some(requested);
+                        position = cursor.min(end);
+                        fraction = 0;
+                        for chain in &mut eq {
+                            chain.reset();
+                        }
                     }
-                    if !worker_running.load(Ordering::Acquire) {
+                    if let Some(chain) = updates.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        eq = [chain.clone(), chain];
+                    }
+                    let count = producer.vacant_len().min(256);
+                    if !playing || position >= end || count == 0 {
                         thread::sleep(Duration::from_millis(1));
                         continue;
                     }
-                    let mut progressed = false;
-                    while worker_running.load(Ordering::Acquire) {
-                        let frame = worker_cursor.load(Ordering::Relaxed);
-                        if frame >= source_len_frames {
-                            worker_running.store(false, Ordering::Release);
-                            worker_clock.pause();
+                    for _ in 0..count {
+                        let current = position as usize * 2;
+                        let next = (position + 1).min(end - 1) as usize * 2;
+                        let mix = fraction as f32 / rate as f32;
+                        let mut dry = [0.0; 2];
+                        let mut stereo = [0.0; 2];
+                        for ch in 0..2 {
+                            let sample = samples[current + ch]
+                                + (samples[next + ch] - samples[current + ch]) * mix;
+                            dry[ch] = sample;
+                            stereo[ch] = if eq[ch].route == EqRoute::Output {
+                                eq[ch].process_sample(sample)
+                            } else {
+                                sample
+                            };
+                        }
+                        fraction += SAMPLE_RATE as u64;
+                        position = (position + fraction / rate as u64).min(end);
+                        fraction %= rate as u64;
+                        let _ = producer.try_push(OutputFrame {
+                            generation: requested,
+                            next: position,
+                            stereo,
+                            dry,
+                        });
+                        if position == end {
                             break;
                         }
-                        let left = source[(frame as usize) * 2];
-                        let right = source[(frame as usize) * 2 + 1];
-                        // If the ring is full, yield until the callback frees
-                        // space; try_push never allocates or blocks.
-                        if producer.try_push(left).is_err() || producer.try_push(right).is_err() {
-                            thread::sleep(Duration::from_millis(1));
-                            break;
-                        }
-                        worker_cursor.fetch_add(1, Ordering::Relaxed);
-                        progressed = true;
-                    }
-                    if !progressed {
-                        thread::sleep(Duration::from_millis(1));
                     }
                 }
             })
-            .map_err(|e| output_error(format!("could not start audio worker: {e}")))?;
-
+            .map_err(output_error)?;
         Ok(Self {
             stream,
-            running,
-            stop,
-            seek_request,
-            flush,
-            cursor_frames,
-            source_len_frames,
             clock,
+            stop,
             stream_error,
+            rate,
+            pending_eq,
+            eq_enabled,
             worker: Some(worker),
         })
     }
 
+    pub fn set_eq(&self, settings: &AudioSettings) -> Result<(), AppError> {
+        let mut chain = EqChain::from_settings(settings, self.rate as f32)
+            .map_err(|e| AppError::new("audio_eq", e))?;
+        chain.set_enabled(true);
+        *self.pending_eq.lock().unwrap_or_else(|e| e.into_inner()) = Some(chain);
+        self.set_eq_enabled(settings.eq_enabled);
+        Ok(())
+    }
+    pub fn set_eq_enabled(&self, enabled: bool) {
+        self.eq_enabled.store(enabled, Ordering::Release);
+    }
     pub fn play(&self) {
         self.clock.play();
-        self.running.store(true, Ordering::Release);
     }
     pub fn pause(&self) {
-        self.running.store(false, Ordering::Release);
         self.clock.pause();
     }
-    pub fn seek_ms(&self, position_ms: u64) {
-        let frame = position_ms.saturating_mul(48_000) / 1_000;
-        self.cursor_frames
-            .store(frame.min(self.source_len_frames), Ordering::Release);
-        self.seek_request
-            .store(frame.min(self.source_len_frames), Ordering::Release);
-        self.flush.store(true, Ordering::Release);
-        self.clock.seek_ms(position_ms);
+    pub fn seek_ms(&self, ms: u64) {
+        self.clock.seek_ms(ms);
     }
     pub fn current_time_ms(&self) -> u64 {
         self.clock.current_time_ms()
     }
     pub fn is_playing(&self) -> bool {
-        self.running.load(Ordering::Acquire) && self.clock.is_playing()
+        self.clock.is_playing()
     }
     pub fn stream_error(&self) -> bool {
         self.stream_error.load(Ordering::Acquire)
@@ -225,8 +201,6 @@ impl PlaybackEngine {
     pub fn clock(&self) -> &Arc<MasterClock> {
         &self.clock
     }
-    /// Returns whether the underlying stream still exists. This method is
-    /// intentionally side-effect free; cpal owns the stream's device handle.
     pub fn stream(&self) -> &cpal::Stream {
         &self.stream
     }
@@ -234,7 +208,7 @@ impl PlaybackEngine {
 
 impl Drop for PlaybackEngine {
     fn drop(&mut self) {
-        self.running.store(false, Ordering::Release);
+        self.clock.pause();
         self.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -242,91 +216,38 @@ impl Drop for PlaybackEngine {
     }
 }
 
-fn next_stereo<C: Consumer<Item = f32>>(consumer: &mut C, running: bool) -> (f32, f32) {
-    if !running {
-        return (0.0, 0.0);
-    }
-    let left = consumer.try_pop().unwrap_or(0.0);
-    let right = consumer.try_pop().unwrap_or(left);
-    (left, right)
-}
-
-fn flush_consumer<C: Consumer<Item = f32>>(consumer: &mut C, flush: &AtomicBool) {
-    if flush.swap(false, Ordering::AcqRel) {
-        while consumer.try_pop().is_some() {}
-    }
-}
-
-fn render_f32<C: Consumer<Item = f32>>(
-    data: &mut [f32],
+fn render<T: cpal::Sample + cpal::FromSample<f32>>(
+    out: &mut [T],
     channels: usize,
-    consumer: &mut C,
-    running: &AtomicBool,
-    flush: &AtomicBool,
+    queue: &mut impl Consumer<Item = OutputFrame>,
+    clock: &MasterClock,
+    eq_enabled: &AtomicBool,
 ) {
-    flush_consumer(consumer, flush);
-    for frame in data.chunks_mut(channels) {
-        let (left, right) = next_stereo(consumer, running.load(Ordering::Relaxed));
-        for (index, sample) in frame.iter_mut().enumerate() {
-            *sample = if channels == 1 {
-                (left + right) * 0.5
-            } else if index == 0 {
-                left
-            } else if index == 1 {
-                right
-            } else {
-                0.0
-            };
+    for dest in out.chunks_mut(channels) {
+        let mut stereo = [0.0; 2];
+        while let Some(frame) = queue.first().copied() {
+            let (generation, _, playing) = clock.snapshot();
+            if frame.generation != generation {
+                queue.try_pop();
+                continue;
+            }
+            if playing && clock.commit_frame(generation, frame.next) {
+                stereo = if eq_enabled.load(Ordering::Acquire) {
+                    frame.stereo
+                } else {
+                    frame.dry
+                };
+                queue.try_pop();
+            }
+            break;
         }
-    }
-}
-
-fn render_i16<C: Consumer<Item = f32>>(
-    data: &mut [i16],
-    channels: usize,
-    consumer: &mut C,
-    running: &AtomicBool,
-    flush: &AtomicBool,
-) {
-    flush_consumer(consumer, flush);
-    for frame in data.chunks_mut(channels) {
-        let (left, right) = next_stereo(consumer, running.load(Ordering::Relaxed));
-        for (index, sample) in frame.iter_mut().enumerate() {
+        for (channel, sample) in dest.iter_mut().enumerate() {
             let value = if channels == 1 {
-                (left + right) * 0.5
-            } else if index == 0 {
-                left
-            } else if index == 1 {
-                right
+                (stereo[0] + stereo[1]) * 0.5
             } else {
-                0.0
+                stereo.get(channel).copied().unwrap_or(0.0)
             };
-            *sample = (value.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-        }
-    }
-}
-
-fn render_u16<C: Consumer<Item = f32>>(
-    data: &mut [u16],
-    channels: usize,
-    consumer: &mut C,
-    running: &AtomicBool,
-    flush: &AtomicBool,
-) {
-    flush_consumer(consumer, flush);
-    for frame in data.chunks_mut(channels) {
-        let (left, right) = next_stereo(consumer, running.load(Ordering::Relaxed));
-        for (index, sample) in frame.iter_mut().enumerate() {
-            let value = if channels == 1 {
-                (left + right) * 0.5
-            } else if index == 0 {
-                left
-            } else if index == 1 {
-                right
-            } else {
-                0.0
-            };
-            *sample = (((value.clamp(-1.0, 1.0) + 1.0) * 0.5) * u16::MAX as f32) as u16;
+            *sample = T::from_sample(value.clamp(-1.0, 1.0));
         }
     }
 }
@@ -334,33 +255,38 @@ fn render_u16<C: Consumer<Item = f32>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ringbuf::HeapRb;
-
     #[test]
-    fn render_callback_silences_when_paused() {
-        let ring = HeapRb::<f32>::new(8);
-        let (mut p, mut c) = ring.split();
-        assert!(p.try_push(0.9).is_ok());
-        assert!(p.try_push(-0.9).is_ok());
-        let running = AtomicBool::new(false);
-        let flush = AtomicBool::new(false);
-        let mut out = [1.0f32; 2];
-        render_f32(&mut out, 2, &mut c, &running, &flush);
-        assert_eq!(out, [0.0, 0.0]);
-        assert_eq!(c.try_pop(), Some(0.9));
-    }
-
-    #[test]
-    fn render_callback_converts_stereo() {
-        let ring = HeapRb::<f32>::new(8);
-        let (mut p, mut c) = ring.split();
-        p.try_push(0.25).unwrap();
-        p.try_push(-0.5).unwrap();
-        let running = AtomicBool::new(true);
-        let flush = AtomicBool::new(false);
-        let mut out = [0i16; 2];
-        render_i16(&mut out, 2, &mut c, &running, &flush);
-        assert!(out[0] > 8_000 && out[0] < 9_000);
-        assert!(out[1] < -16_000 && out[1] > -17_000);
+    fn callback_preserves_paused_frames_and_discards_old_seek_generation() {
+        let clock = MasterClock::from_duration_frames(2);
+        let (mut tx, mut rx) = HeapRb::new(2).split();
+        let mut out = [1i16; 2];
+        tx.try_push(OutputFrame {
+            generation: 0,
+            next: 1,
+            dry: [1.0; 2],
+            stereo: [1.0; 2],
+        })
+        .ok()
+        .unwrap();
+        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true));
+        assert_eq!(out, [0; 2]);
+        assert_eq!(rx.occupied_len(), 1);
+        clock.seek_frame(1);
+        clock.play();
+        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true));
+        assert_eq!(out, [0; 2]);
+        assert_eq!(clock.current_frame(), 1);
+        tx.try_push(OutputFrame {
+            generation: clock.snapshot().0,
+            next: 2,
+            dry: [0.0; 2],
+            stereo: [0.5, -0.5],
+        })
+        .ok()
+        .unwrap();
+        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true));
+        assert_eq!(out, [16384, -16384]);
+        assert_eq!(clock.current_frame(), 2);
+        assert!(!clock.is_playing());
     }
 }

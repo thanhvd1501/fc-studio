@@ -5,8 +5,6 @@
 //! in exactly the same way.  This makes a frame computed for a preview byte for
 //! byte comparable with the frame used by the exporter.
 
-use std::sync::Arc;
-
 use project_schema::AppError;
 use rayon::prelude::*;
 use rustfft::{num_complex::Complex, FftPlanner};
@@ -110,20 +108,49 @@ impl AudioFrameTable {
     ) -> Result<Self, AppError> {
         let config = config.validate()?;
         let samples = audio.samples();
-        let frame_samples = (SAMPLE_RATE as usize / config.fps as usize).max(1);
+
         let total_frames = if samples.is_empty() {
             0
         } else {
-            (audio.frames() + frame_samples - 1) / frame_samples
+            (audio.frames() as u128 * config.fps as u128).div_ceil(SAMPLE_RATE as u128) as usize
         };
 
         // FFT plans are immutable and Send + Sync.  One plan can therefore be
         // used by all rayon workers while each worker owns its scratch buffer.
         let mut planner = FftPlanner::<f32>::new();
         let fft = planner.plan_fft_forward(config.fft_size);
+        let hann: Vec<_> = (0..config.fft_size)
+            .map(|i| {
+                0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (config.fft_size - 1) as f32).cos()
+            })
+            .collect();
         let raw: Vec<RawFrame> = (0..total_frames)
             .into_par_iter()
-            .map(|frame_index| raw_frame(samples, frame_index, frame_samples, config, &fft))
+            .map_init(
+                || {
+                    (
+                        vec![Complex::default(); config.fft_size],
+                        vec![Complex::default(); fft.get_inplace_scratch_len()],
+                    )
+                },
+                |(input, scratch), frame_index| {
+                    let offset = |index: usize| {
+                        ((index as u128 * SAMPLE_RATE as u128 / config.fps as u128) as usize)
+                            .min(audio.frames())
+                    };
+                    let start = offset(frame_index);
+                    let end = offset(frame_index + 1);
+                    raw_frame(
+                        &samples[start * CHANNELS..],
+                        end - start,
+                        config,
+                        fft.as_ref(),
+                        &hann,
+                        input,
+                        scratch,
+                    )
+                },
+            )
             .collect();
 
         // Attack/release smoothing is intentionally the only sequential part:
@@ -131,28 +158,31 @@ impl AudioFrameTable {
         let mut previous_bands = vec![0.0_f32; config.band_count];
         let attack = smoothing_alpha(config.attack_ms, config.fps);
         let release = smoothing_alpha(config.release_ms, config.fps);
+        let mut groups = [0.0; 4];
         let mut previous_rms = 0.0_f32;
         let mut frames = Vec::with_capacity(raw.len());
         for (frame_index, mut source) in raw.into_iter().enumerate() {
+            let mut flux = 0.0;
             for (value, previous) in source.bands.iter_mut().zip(previous_bands.iter_mut()) {
                 let alpha = if *value >= *previous { attack } else { release };
                 *value = clamp01(*previous + alpha * (*value - *previous));
+                flux += (*value - *previous).max(0.0);
                 *previous = *value;
             }
-            let onset =
-                clamp01((source.rms - previous_rms).max(0.0) * 5.0 + source.band_delta * 0.35);
+            let onset = clamp01(
+                (source.rms - previous_rms).max(0.0) * 5.0 + flux / config.band_count as f32 * 0.35,
+            );
             previous_rms = source.rms;
+            for (prev, current) in groups.iter_mut().zip(source.groups) {
+                let alpha = if current >= *prev { attack } else { release };
+                *prev += alpha * (current - *prev);
+            }
             frames.push(AudioFrame {
                 frame_index,
-                sub_bass: grouped_energy(&source.bands, 0.0, 60.0, config.band_count),
-                bass: grouped_energy(&source.bands, 60.0, 250.0, config.band_count),
-                mid: grouped_energy(&source.bands, 250.0, 2_000.0, config.band_count),
-                high: grouped_energy(
-                    &source.bands,
-                    2_000.0,
-                    SAMPLE_RATE as f32 * 0.5,
-                    config.band_count,
-                ),
+                sub_bass: groups[0],
+                bass: groups[1],
+                mid: groups[2],
+                high: groups[3],
                 bands: source.bands,
                 rms: clamp01(source.rms),
                 beat_onset: onset,
@@ -195,99 +225,73 @@ impl AudioFrameTable {
 struct RawFrame {
     bands: Vec<f32>,
     rms: f32,
-    band_delta: f32,
+    groups: [f32; 4],
 }
 
 fn raw_frame(
     samples: &[f32],
-    frame_index: usize,
-    frame_samples: usize,
+    hop: usize,
     config: AnalysisConfig,
-    fft: &Arc<dyn rustfft::Fft<f32>>,
+    fft: &dyn rustfft::Fft<f32>,
+    hann: &[f32],
+    input: &mut [Complex<f32>],
+    scratch: &mut [Complex<f32>],
 ) -> RawFrame {
-    let mut input = vec![Complex::new(0.0_f32, 0.0_f32); config.fft_size];
-    let start = frame_index.saturating_mul(frame_samples);
-    let mut sum_squares = 0.0_f32;
-    let mut count = 0usize;
-    for i in 0..config.fft_size {
-        let sample_index = start + i;
-        let value = if sample_index < samples.len() / CHANNELS {
-            let l = samples[sample_index * CHANNELS];
-            let r = samples
-                .get(sample_index * CHANNELS + 1)
-                .copied()
-                .unwrap_or(l);
-            let l = if l.is_finite() { l } else { 0.0 };
-            let r = if r.is_finite() { r } else { 0.0 };
-            (l + r) * 0.5
-        } else {
-            0.0
-        };
-        if sample_index < start + frame_samples && sample_index < samples.len() / CHANNELS {
-            sum_squares += value * value;
-            count += 1;
-        }
-        let window =
-            0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (config.fft_size - 1) as f32).cos();
-        input[i] = Complex::new(value * window, 0.0);
+    let available = (samples.len() / CHANNELS).min(input.len());
+    for ((dest, weight), frame) in input[..available]
+        .iter_mut()
+        .zip(hann)
+        .zip(samples.chunks_exact(CHANNELS))
+    {
+        *dest = Complex::new((0.5 * frame[0] + 0.5 * frame[1]) * weight, 0.0);
     }
-    fft.process(&mut input);
-    let positive_bins = config.fft_size / 2;
-    let mut bands = vec![0.0_f32; config.band_count];
-    let mut band_delta = 0.0_f32;
-    for band in 0..config.band_count {
-        let first = band * positive_bins / config.band_count;
-        let last = ((band + 1) * positive_bins / config.band_count)
-            .max(first + 1)
-            .min(positive_bins);
-        let mut sum = 0.0_f32;
-        let mut n = 0usize;
-        for bin in first..last {
-            let frequency = bin as f32 * SAMPLE_RATE as f32 / config.fft_size as f32;
-            let magnitude = (input[bin].norm() * 2.0 / config.fft_size as f32).max(0.0);
-            // Log compression avoids a single clipped sample dominating all
-            // visual bands while retaining a deterministic [0, 1] range.
-            let value = clamp01(magnitude / (magnitude + 1.0));
-            let weight = if frequency < 20.0 { 0.25 } else { 1.0 };
-            sum += value * weight;
-            n += 1;
-        }
-        let value = if n == 0 { 0.0 } else { clamp01(sum / n as f32) };
-        band_delta += value;
-        bands[band] = value;
-    }
-    let rms = if count == 0 {
+    input[available..].fill(Complex::default());
+    let rms_samples = &samples[..hop * CHANNELS];
+    let rms = if rms_samples.is_empty() {
         0.0
     } else {
-        clamp01((sum_squares / count as f32).sqrt())
+        clamp01((rms_samples.iter().map(|x| x * x).sum::<f32>() / rms_samples.len() as f32).sqrt())
     };
-    RawFrame {
-        bands,
-        rms,
-        band_delta: band_delta / config.band_count as f32,
+    fft.process_with_scratch(input, scratch);
+    let positive = input.len() / 2;
+    let scale = 2.0 / input.len() as f32;
+    for bin in &mut input[..positive] {
+        let magnitude = bin.norm() * scale;
+        bin.re = magnitude / (1.0 + magnitude);
     }
+    let mean = |start: usize, end: usize| {
+        if end <= start {
+            0.0
+        } else {
+            input[start..end].iter().map(|x| x.re).sum::<f32>() / (end - start) as f32
+        }
+    };
+    let bin_at = |hz: usize| {
+        (hz * config.fft_size)
+            .div_ceil(SAMPLE_RATE as usize)
+            .min(positive)
+    };
+    let groups = [
+        mean(0, bin_at(60)),
+        mean(bin_at(60), bin_at(250)),
+        mean(bin_at(250), bin_at(2000)),
+        mean(bin_at(2000), positive),
+    ];
+    let bands = (0..config.band_count)
+        .map(|band| {
+            let start = band * positive / config.band_count;
+            mean(
+                start,
+                ((band + 1) * positive / config.band_count).max(start + 1),
+            )
+        })
+        .collect();
+    RawFrame { bands, rms, groups }
 }
 
 fn smoothing_alpha(time_ms: f32, fps: u32) -> f32 {
     let samples = (time_ms * fps as f32 / 1_000.0).max(0.000_1);
     clamp01(1.0 - (-1.0 / samples).exp())
-}
-
-fn grouped_energy(bands: &[f32], low_hz: f32, high_hz: f32, band_count: usize) -> f32 {
-    let mut sum = 0.0_f32;
-    let mut count = 0usize;
-    for (index, value) in bands.iter().enumerate() {
-        let frequency = (index as f32 + 0.5) * (SAMPLE_RATE as f32 * 0.5) / band_count as f32;
-        if frequency >= low_hz && frequency < high_hz {
-            sum += *value;
-            count += 1;
-        }
-    }
-    if count == 0 {
-        0.0
-    } else {
-        clamp01(sum / count as f32)
-    }
 }
 
 fn clamp01(value: f32) -> f32 {
@@ -344,7 +348,7 @@ impl WaveformPeaks {
         let frame_count = audio.frames();
         let samples = audio.samples();
         let levels = requested_bins
-            .iter()
+            .par_iter()
             .map(|requested| {
                 let bin_count = (*requested).min(frame_count.max(1));
                 let mut peaks = Vec::with_capacity(bin_count);
@@ -433,7 +437,11 @@ mod tests {
         let a = AudioFrameTable::compute(&audio).expect("analysis");
         let b = AudioFrameTable::compute(&audio).expect("analysis");
         assert_eq!(a, b);
-        assert_eq!(a.frame(0), b.frame(0));
+        for index in 0..a.len() {
+            let ms = (index as u64 * 1000).div_ceil(60);
+            assert_eq!(a.frame_for_time_ms(ms), b.frame(index));
+        }
+        assert!(a.frames.iter().any(|f| f.sub_bass > 0.0));
     }
 
     #[test]

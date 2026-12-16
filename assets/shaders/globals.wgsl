@@ -51,10 +51,38 @@ fn beat_metrics() -> BeatMetrics {
 
 // Spectrum energy in [0,1] for a normalized position along the band axis.
 fn spectrum_at(normalized: f32) -> f32 {
-    let scaled = clamp(normalized, 0.0, 0.999_999) * f32(SPECTRUM_BAND_COUNT);
+    let scaled = clamp(normalized, 0.0, 0.999999) * f32(SPECTRUM_BAND_COUNT);
     let index = u32(scaled);
     let fraction = scaled - f32(index);
     let low = spectrum[index];
     let high = spectrum[min(index + 1u, SPECTRUM_BAND_COUNT - 1u)];
     return mix(low, high, fraction);
+}
+
+struct DrawParams {
+    options: vec4<f32>,
+    color: vec4<f32>,
+    transform: vec4<f32>, // translation in UV units, scale XY
+    effects: vec4<f32>,   // rotation, opacity, overlay flag, premultiplied source flag
+};
+@group(1) @binding(0) var<uniform> params: DrawParams;
+@group(1) @binding(1) var source_texture: texture_2d<f32>;
+@group(1) @binding(2) var auxiliary: texture_2d<f32>;
+@group(1) @binding(3) var backdrop: texture_2d<f32>;
+@group(1) @binding(4) var linear_sampler: sampler;
+// Limited-range BT.709 YUV code values to linear-light RGB.
+fn nv12_to_linear(y_code: f32, uv_code: vec2<f32>) -> vec3<f32> {
+    let y = (y_code * 255.0 - 16.0) / 219.0;
+    let uv = (uv_code * 255.0 - vec2<f32>(128.0)) / 224.0;
+    let nonlinear = vec3<f32>(
+        y + 1.5748 * uv.y,
+        y - 0.1873 * uv.x - 0.4681 * uv.y,
+        y + 1.8556 * uv.x
+    );
+    let power_input = max((nonlinear + vec3<f32>(0.099)) / 1.099, vec3<f32>(0.0));
+    return select(
+        nonlinear / 4.5,
+        pow(power_input, vec3<f32>(1.0 / 0.45)),
+        nonlinear >= vec3<f32>(0.081)
+    );
 }

@@ -5,51 +5,12 @@ mod windows_renderer {
         RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
     };
     use std::{num::NonZeroIsize, time::Duration};
-    use tauri::{AppHandle, Emitter};
+    use tauri::{AppHandle, Emitter, Manager};
     use windows_sys::Win32::{
         Foundation::{HWND, RECT},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::GetClientRect,
     };
-
-    #[repr(C)]
-    #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-    struct FrameUniform {
-        seconds: f32,
-        _padding: f32,
-        width: f32,
-        height: f32,
-    }
-
-    const GRADIENT_SHADER: &str = r#"
-struct Frame {
-    seconds: f32,
-    _padding: f32,
-    width: f32,
-    height: f32,
-};
-@group(0) @binding(0) var<uniform> frame: Frame;
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    var positions = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(3.0, -1.0),
-        vec2<f32>(-1.0, 3.0)
-    );
-    return vec4<f32>(positions[index], 0.0, 1.0);
-}
-
-@fragment
-fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let uv = position.xy / vec2<f32>(max(frame.width, 1.0), max(frame.height, 1.0));
-    let wave = 0.5 + 0.5 * sin(frame.seconds * 0.8 + uv.x * 5.0 + uv.y * 3.0);
-    let color_a = vec3<f32>(0.12, 0.30, 0.66);
-    let color_b = vec3<f32>(0.62, 0.16, 0.48);
-    let color = mix(color_a, color_b, wave);
-    return vec4<f32>(color * (0.72 + uv.y * 0.22), 1.0);
-}
-"#;
 
     pub fn run(
         hwnd: isize,
@@ -57,7 +18,7 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         app: AppHandle,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) {
-        if let Err(error) = render(hwnd, viewport, &stop) {
+        if let Err(error) = render(hwnd, viewport, &app, &stop) {
             let _ = app.emit("viewport-renderer-error", error);
         }
     }
@@ -65,6 +26,7 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     fn render(
         hwnd: isize,
         viewport: ViewportStore,
+        app: &AppHandle,
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<(), String> {
         let hwnd = hwnd as HWND;
@@ -118,8 +80,15 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
                 .iter()
                 .copied()
                 .find(|format| format.is_srgb())
-                .or_else(|| capabilities.formats.first().copied())
+                .or_else(|| {
+                    capabilities
+                        .formats
+                        .iter()
+                        .copied()
+                        .find(|f| f.add_srgb_suffix().is_srgb())
+                })
                 .ok_or("DX12 surface reports no supported format")?;
+            let output_format = format.add_srgb_suffix();
             let present_mode = if capabilities
                 .present_modes
                 .contains(&wgpu::PresentMode::Fifo)
@@ -157,73 +126,44 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
                 .into_iter()
                 .find(|mode| capabilities.alpha_modes.contains(mode))
                 .ok_or("DX12 surface reports no supported alpha mode")?,
-                view_formats: vec![],
+                view_formats: if output_format != format {
+                    vec![output_format]
+                } else {
+                    vec![]
+                },
             };
             surface.configure(&device, &config);
 
-            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("moving viewport gradient"),
-                source: wgpu::ShaderSource::Wgsl(GRADIENT_SHADER.into()),
-            });
-            let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("viewport animation uniform"),
-                size: std::mem::size_of::<FrameUniform>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("viewport animation bind layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("viewport animation bind group"),
-                layout: &bind_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                }],
-            });
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("viewport gradient pipeline layout"),
-                bind_group_layouts: &[&bind_layout],
-                push_constant_ranges: &[],
-            });
-            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("viewport gradient pipeline"),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_main"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview: None,
-                cache: None,
-            });
-            let mut animation_frame = 0_u64;
+            let mut graph = render_engine::RenderGraph::new(&device, &queue, 1, 1, output_format)
+                .map_err(|e| e.message)?;
+            let source_dir =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/shaders");
+            let installed_dir = std::env::current_exe()
+                .ok()
+                .and_then(|path| path.parent().map(|dir| dir.join("assets/shaders")));
+            let directory = installed_dir
+                .filter(|dir| dir.is_dir())
+                .unwrap_or(source_dir);
+            let mut last_shader = None;
+            let watcher = if directory.is_dir() {
+                let watcher = render_engine::hotreload::ShaderWatcher::start(&directory)
+                    .map_err(|e| e.to_string())?;
+                let files = std::fs::read_dir(&directory)
+                    .map_err(|e| e.to_string())?
+                    .filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .collect::<Vec<_>>();
+                if let Err(e) = graph.reload(files) {
+                    let _ = app.emit("viewport-renderer-error", e.message);
+                }
+                Some(watcher)
+            } else {
+                None
+            };
+            let mut last_present = std::time::Instant::now();
             let mut last_size = (width, height);
+            let mut media = crate::preview_media::PreviewMedia::new().map_err(|e|e.message)?;
+            let mut media_error = String::new();
 
             while !stop.load(std::sync::atomic::Ordering::Acquire) {
                 let mut current_client = RECT {
@@ -254,17 +194,20 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
                     continue;
                 };
                 let clip = rect.physical_clip(width, height);
-                queue.write_buffer(
-                    &uniform,
-                    0,
-                    bytemuck::bytes_of(&FrameUniform {
-                        seconds: animation_frame as f32 / 120.0,
-                        _padding: 0.0,
-                        width: width as f32,
-                        height: height as f32,
-                    }),
-                );
-
+                if let Some(watcher) = &watcher {
+                    let changes = std::iter::from_fn(|| watcher.try_next_change())
+                        .collect::<std::collections::HashSet<_>>();
+                    if !changes.is_empty() {
+                        match graph.reload(changes) {
+                            Err(e) => {
+                                let _ = app.emit("viewport-renderer-error", e.message);
+                            }
+                            Ok(()) => {
+                                let _ = app.emit("viewport-renderer-error", "");
+                            }
+                        }
+                    }
+                }
                 let frame = match surface.get_current_texture() {
                     Ok(frame) => frame,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -277,42 +220,70 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
                     }
                     Err(error) => return Err(format!("DX12 surface failed: {error}")),
                 };
-                let view = frame
-                    .texture
-                    .create_view(&wgpu::TextureViewDescriptor::default());
-                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("viewport gradient frame"),
+                let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+                    format: Some(output_format),
+                    ..Default::default()
                 });
-                {
-                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("viewport gradient"),
+                if let Some((_, _, w, h)) = clip {
+                    graph.resize(w, h).map_err(|e| e.message)?;
+                    let state = app.state::<crate::editor::EditorState>();
+                    let mut session = state.0.lock().map_err(|_| "Editor unavailable")?;
+                    let elapsed = last_present.elapsed().as_secs_f32();
+                    session.frame(1.0 / elapsed.max(0.0001));
+                    last_present = std::time::Instant::now();
+                    let project = &session.project;
+                    let fps = project.compositions.iter().find(|c| c.id == project.main_composition_id).map_or(60.0, |c| c.frame_rate);
+                    let animation_frame = (session.position as f64 * fps as f64 / 1000.0) as u32;
+                    let analysis = if !project.audio_settings.enabled {None}
+                        else if project.audio_settings.eq_enabled {session.filtered_analysis.as_ref().or(session.analysis.as_ref())}
+                        else {session.analysis.as_ref()};
+                    let mut plan = render_engine::graph::plan_frame(project, animation_frame, analysis)
+                        .map_err(|e| e.message)?;
+                    let background = project.quick_metadata.background_media.clone();
+                    let depth=project.depth_path().map(str::to_owned);
+                    let shader=project.layer_shader.clone();
+                    drop(session);
+                    if shader!=last_shader {
+                        if let Err(e)=graph.set_layer_shader(shader.as_deref()){let _=app.emit("viewport-renderer-error",e.message);}
+                        last_shader=shader;
+                    }
+                    let inputs = match media.frame(background.as_deref(),depth.as_deref(), &mut plan, &device, &queue) {
+                        Ok((inputs, warning)) => {
+                            let message = warning.map_or_else(String::new, |warning| warning.message);
+                            if media_error != message {
+                                media_error = message;
+                                let _ = app.emit("viewport-renderer-error", &media_error);
+                            }
+                            inputs
+                        }
+                        Err(err) => {
+                            if media_error != err.message {
+                                media_error = err.message;
+                                let _ = app.emit("viewport-renderer-error", &media_error);
+                            }
+                            Default::default()
+                        }
+                    };
+                    graph
+                        .render(&plan, &inputs, &view, clip)
+                        .map_err(|e| e.message)?;
+                } else {
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                             view: &view,
                             resolve_target: None,
                             ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color {
-                                    r: 0.025,
-                                    g: 0.035,
-                                    b: 0.065,
-                                    a: 1.0,
-                                }),
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                                 store: wgpu::StoreOp::Store,
                             },
                         })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
+                        ..Default::default()
                     });
-                    pass.set_pipeline(&pipeline);
-                    pass.set_bind_group(0, &bind_group, &[]);
-                    if let Some((x, y, clip_width, clip_height)) = clip {
-                        pass.set_scissor_rect(x, y, clip_width, clip_height);
-                        pass.draw(0..3, 0..1);
-                    }
+                    queue.submit([encoder.finish()]);
                 }
-                queue.submit(Some(encoder.finish()));
                 frame.present();
-                animation_frame = animation_frame.wrapping_add(1);
+
             }
             Ok(())
         })

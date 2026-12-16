@@ -2,6 +2,8 @@
 //! checks ring bounds under a moving 60 Hz playhead and checks prompt shutdown.
 //! CPU-utilization acceptance still requires external process telemetry.
 
+mod support;
+
 use media_decoder::video::{FfmpegSidecar, PreviewDecoder, VideoSource};
 use std::{
     path::PathBuf,
@@ -16,20 +18,6 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
-}
-
-fn local_sidecar() -> FfmpegSidecar {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let explicit = std::env::var_os("FC_STUDIO_FFMPEG").map(PathBuf::from);
-    let candidate = explicit
-        .into_iter()
-        .chain([
-            root.join(".tools/ffmpeg/ffmpeg.exe"),
-            root.join(".tools/ffmpeg/ffmpeg"),
-        ])
-        .find(|path| path.is_file())
-        .expect("install sidecar binaries in .tools/ffmpeg or set FC_STUDIO_FFMPEG");
-    FfmpegSidecar::with_path(candidate).expect("valid FFmpeg and matching ffprobe sidecars")
 }
 
 fn fixture(sidecar: &FfmpegSidecar) -> Fixture {
@@ -53,6 +41,12 @@ fn fixture(sidecar: &FfmpegSidecar) -> Fixture {
             "testsrc2=size=1920x1080:rate=60",
             "-t",
             "1",
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv",
+            "-colorspace",
+            "bt709",
+            "-color_range",
+            "tv",
             "-an",
             "-c:v",
             "libx264",
@@ -91,11 +85,32 @@ fn two_1080p60_previews_accept_moving_playhead_without_starvation() {
         (1..=3_600).contains(&duration_seconds),
         "stress duration must be between 1 and 3600 seconds"
     );
-    let sidecar = local_sidecar();
+    let sidecar = support::test_sidecar().expect("install both FFmpeg sidecars");
     let fixture = fixture(&sidecar);
-    let source = VideoSource::file(&fixture.0).expect("generated source");
-    let first = PreviewDecoder::open(sidecar.clone(), source.clone(), true).expect("first preview");
-    let second = PreviewDecoder::open(sidecar, source, true).expect("second preview");
+    // Stream-copy the short fixture to obtain a finite overlay covering the run.
+    let overlay = Fixture(fixture.0.with_extension("overlay.mp4"));
+    let status = Command::new(sidecar.ffmpeg_path())
+        .args(["-v", "error", "-nostdin", "-stream_loop", "-1", "-i"])
+        .arg(&fixture.0)
+        .args([
+            "-t",
+            &(duration_seconds + 1).to_string(),
+            "-c",
+            "copy",
+            "-y",
+        ])
+        .arg(&overlay.0)
+        .status()
+        .expect("create finite overlay");
+    assert!(status.success(), "FFmpeg must write the finite overlay");
+    let first = PreviewDecoder::open(
+        sidecar.clone(),
+        VideoSource::file(&fixture.0).unwrap(),
+        true,
+    )
+    .expect("looping background");
+    let second = PreviewDecoder::open(sidecar, VideoSource::file(&overlay.0).unwrap(), false)
+        .expect("finite overlay");
     assert_eq!((first.info().width, first.info().height), (1920, 1080));
     assert_eq!(first.info().source_frame_rate.numerator, 60);
     let decoders = [&first, &second];
@@ -116,7 +131,7 @@ fn two_1080p60_previews_accept_moving_playhead_without_starvation() {
         }
         for (index, decoder) in decoders.into_iter().enumerate() {
             if decoder
-                .newest_frame()
+                .newest_frame_shared()
                 .expect("inspect requested frame")
                 .is_some()
             {
@@ -138,6 +153,12 @@ fn two_1080p60_previews_accept_moving_playhead_without_starvation() {
         if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
             thread::sleep(remaining);
         }
+    }
+    for decoder in decoders {
+        eprintln!(
+            "final decoded index: {:?}",
+            decoder.frames().unwrap().last().map(|f| f.frame_index)
+        );
     }
     let starts = [first.process_starts(), second.process_starts()];
     eprintln!("FC_STUDIO_STRESS_END pid={}", std::process::id());

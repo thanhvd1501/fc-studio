@@ -6,10 +6,16 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+ai-pipeline.workspace = true
+script-runtime.workspace = true
+tempfile = "3"
 project-schema.workspace = true
 serde.workspace = true
 specta.workspace = true
@@ -18,8 +24,11 @@ tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 specta-typescript = "0.0.15"
 wgpu = { version = "24", features = ["wgsl"] }
 pollster = "0.4"
-bytemuck = { version = "1", features = ["derive"] }
+render-engine.workspace = true
+video-exporter.workspace = true
+audio-engine.workspace = true
+text-karaoke.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls_Dialogs"] }

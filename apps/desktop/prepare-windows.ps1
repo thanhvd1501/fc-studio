@@ -1,0 +1,22 @@
+$ErrorActionPreference = 'Stop'
+$stage = Join-Path $PSScriptRoot 'src-tauri/binaries'
+$cache = Join-Path $PSScriptRoot '../../.tools'
+New-Item -ItemType Directory -Force -Path $stage,$cache | Out-Null
+function Install-NativeLibrary($package,$version,$hash,$entry,$license) {
+    $file = "$package.$version"
+    $zip = Join-Path $cache "$file.zip"
+    if (!(Test-Path $zip)) {
+        Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/$package/$version/$file.nupkg" -OutFile $zip
+    }
+    if ((Get-FileHash $zip).Hash -ne $hash) { throw "Invalid SHA-256 for $file" }
+    tar.exe -xf $zip -C $cache $entry $license
+    if ($LASTEXITCODE) { throw "Cannot extract $file" }
+    Copy-Item (Join-Path $cache $entry) $stage -Force
+    Copy-Item (Join-Path $cache $license) (Join-Path $stage "$package.txt") -Force
+}
+Install-NativeLibrary microsoft.ml.onnxruntime.directml 1.24.4 57E9F11B73437BEF7A309496135D4C1F96B1A8E9DDBA60013FA27BFC1D788681 runtimes/win-x64/native/onnxruntime.dll LICENSE
+Install-NativeLibrary microsoft.ai.directml 1.15.4 4E7CB7DDCE8CF837A7A75DC029209B520CA0101470FCDF275C1F49736A3615B9 bin/x64-win/DirectML.dll LICENSE.txt
+$bin = Split-Path (Get-Command ffmpeg.exe).Source
+foreach ($name in 'ffmpeg','ffprobe') {
+    Copy-Item (Join-Path $bin "$name.exe") (Join-Path $stage "$name-x86_64-pc-windows-msvc.exe") -Force
+}

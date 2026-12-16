@@ -37,79 +37,63 @@ pub fn evaluate_comp_graph(project: &Project) -> Result<CompGraph, AppError> {
         .map(|composition| (composition.id.as_str(), composition))
         .collect();
 
-    for composition in &project.compositions {
-        for dependency in &composition.pre_composition_ids {
-            if !by_id.contains_key(dependency.as_str()) {
+    if by_id.len() != project.compositions.len() {
+        return Err(AppError::validation("duplicate composition ID"));
+    }
+    let mut dependencies = HashMap::new();
+    for comp in &project.compositions {
+        let mut deps = comp.pre_composition_ids.clone();
+        for layer in comp.layers.iter().filter(|l| l.kind == LayerKind::PreComp) {
+            let id = layer.source_id.as_ref().ok_or_else(|| {
+                AppError::validation(format!("pre-comp layer '{}' has no source", layer.id))
+            })?;
+            if !deps.contains(id) {
+                deps.push(id.clone());
+            }
+        }
+        for dep in &deps {
+            if !by_id.contains_key(dep.as_str()) {
                 return Err(AppError::validation(format!(
-                    "composition '{}' references unknown pre-comp '{}'",
-                    composition.id, dependency
+                    "composition '{}' references unknown pre-comp '{dep}'",
+                    comp.id
                 )));
             }
         }
+        dependencies.insert(comp.id.clone(), deps);
     }
-
-    let mut dependencies: HashMap<String, Vec<String>> = HashMap::new();
-    let mut evaluation_order: Vec<String> = Vec::with_capacity(project.compositions.len());
-    let mut state: HashMap<&str, VisitState> = HashMap::new();
-
-    for composition in &project.compositions {
-        dependencies.insert(
-            composition.id.clone(),
-            composition.pre_composition_ids.clone(),
-        );
+    let mut visiting = HashSet::new();
+    let mut done = HashSet::new();
+    let mut evaluation_order = Vec::new();
+    for comp in &project.compositions {
+        let mut stack = vec![(comp.id.as_str(), false)];
+        while let Some((id, exiting)) = stack.pop() {
+            if done.contains(id) {
+                continue;
+            }
+            if exiting {
+                visiting.remove(id);
+                done.insert(id);
+                evaluation_order.push(id.to_owned());
+            } else {
+                if !visiting.insert(id) {
+                    return Err(AppError::validation(format!(
+                        "pre-comp dependency cycle at '{id}'"
+                    )));
+                }
+                stack.push((id, true));
+                stack.extend(
+                    dependencies[id]
+                        .iter()
+                        .rev()
+                        .map(|dep| (dep.as_str(), false)),
+                );
+            }
+        }
     }
-
-    for composition in &project.compositions {
-        visit(
-            composition.id.as_str(),
-            &by_id,
-            &mut state,
-            &mut evaluation_order,
-        )?;
-    }
-
     Ok(CompGraph {
         evaluation_order,
         dependencies,
     })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum VisitState {
-    Visiting,
-    Done,
-}
-
-fn visit<'a>(
-    id: &str,
-    by_id: &HashMap<&'a str, &'a Composition>,
-    state: &mut HashMap<&'a str, VisitState>,
-    order: &mut Vec<String>,
-) -> Result<(), AppError> {
-    match state.get(id) {
-        Some(VisitState::Done) => return Ok(()),
-        Some(VisitState::Visiting) => {
-            return Err(AppError::validation(format!(
-                "pre-comp dependency cycle detected at composition '{id}'"
-            )));
-        }
-        None => {}
-    }
-    state.insert(id, VisitState::Visiting);
-
-    let Some(composition) = by_id.get(id) else {
-        return Err(AppError::validation(format!(
-            "unknown composition '{id}' in pre-comp graph"
-        )));
-    };
-    // Reverse iteration keeps the declared dependency order stable.
-    for dependency in composition.pre_composition_ids.iter().rev() {
-        visit(dependency.as_str(), by_id, state, order)?;
-    }
-
-    state.insert(id, VisitState::Done);
-    order.push(id.to_owned());
-    Ok(())
 }
 
 /// A layer is alive when it is visible and the playhead is inside its range.
@@ -122,10 +106,7 @@ pub fn layer_is_active(layer: &Layer, time_ms: u32) -> bool {
 /// Collect the layers of a composition that are alive at `time_ms`.
 ///
 /// Layers keep their declaration order, which is the draw order.
-pub fn active_layers<'a>(
-    composition: &'a Composition,
-    time_ms: u32,
-) -> Vec<ActiveLayer<'a>> {
+pub fn active_layers<'a>(composition: &'a Composition, time_ms: u32) -> Vec<ActiveLayer<'a>> {
     composition
         .layers
         .iter()
@@ -138,10 +119,7 @@ pub fn active_layers<'a>(
 }
 
 /// The pre-comp ids that must be evaluated before the given composition.
-pub fn required_pre_comps<'a>(
-    graph: &'a CompGraph,
-    composition_id: &str,
-) -> &'a [String] {
+pub fn required_pre_comps<'a>(graph: &'a CompGraph, composition_id: &str) -> &'a [String] {
     graph
         .dependencies
         .get(composition_id)
@@ -178,9 +156,7 @@ pub fn required_pre_comps_for_frame(
         .compositions
         .iter()
         .find(|composition| composition.id == composition_id)
-        .ok_or_else(|| {
-            AppError::validation(format!("unknown composition '{composition_id}'"))
-        })?;
+        .ok_or_else(|| AppError::validation(format!("unknown composition '{composition_id}'")))?;
     let mut needed = Vec::new();
     let mut seen = HashSet::new();
     for (layer, source_id) in pre_comp_layer_sources(composition) {
@@ -210,24 +186,24 @@ pub fn all_pre_comps_in_order(project: &Project) -> Result<Vec<String>, AppError
         .evaluation_order
         .into_iter()
         .filter(|id| {
-            project
-                .compositions
-                .iter()
-                .any(|composition| &composition.id == id && composition.role == CompositionRole::PreComp)
+            project.compositions.iter().any(|composition| {
+                &composition.id == id && composition.role == CompositionRole::PreComp
+            })
         })
         .collect())
 }
 
 /// Topologically sorted pre-comps for a breadth-first walk, used by the
 /// renderer to allocate pool textures in dependency order.
-pub fn pre_comp_layers(project: &Project, composition_id: &str) -> Result<Vec<(String, String)>, AppError> {
+pub fn pre_comp_layers(
+    project: &Project,
+    composition_id: &str,
+) -> Result<Vec<(String, String)>, AppError> {
     let composition = project
         .compositions
         .iter()
         .find(|composition| composition.id == composition_id)
-        .ok_or_else(|| {
-            AppError::validation(format!("unknown composition '{composition_id}'"))
-        })?;
+        .ok_or_else(|| AppError::validation(format!("unknown composition '{composition_id}'")))?;
     Ok(pre_comp_layer_sources(composition)
         .into_iter()
         .map(|(layer, source_id)| (layer.id.clone(), source_id.to_owned()))
@@ -300,6 +276,7 @@ impl DrawQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::uniforms::TransformUniform;
     use project_schema::{CompositionRole, Layer, Transform};
 
     fn composition(id: &str, role: CompositionRole, pre: &[&str]) -> Composition {
@@ -365,12 +342,12 @@ mod tests {
 
     #[test]
     fn timeline_culling_is_inclusive_on_both_ends() {
-        let layer = layer("l", true, 100, 200);
-        assert!(!layer_is_active(&layer, 99));
-        assert!(layer_is_active(&layer, 100));
-        assert!(layer_is_active(&layer, 150));
-        assert!(layer_is_active(&layer, 200));
-        assert!(!layer_is_active(&layer, 201));
+        let visible = layer("l", true, 100, 200);
+        assert!(!layer_is_active(&visible, 99));
+        assert!(layer_is_active(&visible, 100));
+        assert!(layer_is_active(&visible, 150));
+        assert!(layer_is_active(&visible, 200));
+        assert!(!layer_is_active(&visible, 201));
 
         let hidden = layer("l", false, 100, 200);
         assert!(!layer_is_active(&hidden, 150));
@@ -418,7 +395,7 @@ mod tests {
         pre_comp_layer.kind = LayerKind::PreComp;
         pre_comp_layer.source_id = Some("sub".to_owned());
         main.layers.push(pre_comp_layer);
-        project.compositions.push(main);
+        project.compositions = vec![main];
         project.main_composition_id = "main".to_owned();
 
         let needed = required_pre_comps_for_frame(&project, "main", 500)?;

@@ -1,0 +1,342 @@
+[
+  {
+    "name": "Lofi Vibes Widescreen",
+    "moods": [
+      "Velvet Dusk",
+      "Midnight Neon",
+      "Golden Hour",
+      "Glacier"
+    ],
+    "scene": {
+      "preset": "lofi",
+      "visualizer": "liquidWave",
+      "particles": "champagne",
+      "atmosphere": "horizon",
+      "wind": 0.15,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 1,
+      "bars": 128,
+      "kick": 0,
+      "pan": 0.16,
+      "zoom": 0
+    }
+  },
+  {
+    "name": "Chroma Pulse Silk",
+    "moods": [
+      "Midnight Neon",
+      "Golden Hour",
+      "Glacier",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "chroma",
+      "visualizer": "silkOscilloscope",
+      "particles": "stardust",
+      "atmosphere": "aurora",
+      "wind": -0.12,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 1,
+      "bars": 128,
+      "kick": 0,
+      "pan": 0,
+      "zoom": 0.12
+    }
+  },
+  {
+    "name": "Bass Halo",
+    "moods": [
+      "Golden Hour",
+      "Glacier",
+      "Velvet Dusk",
+      "Midnight Neon"
+    ],
+    "scene": {
+      "preset": "halo",
+      "visualizer": "radialBars",
+      "particles": "flares",
+      "atmosphere": "prism",
+      "wind": 0.08,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 1,
+      "bars": 144,
+      "kick": 0.8,
+      "pan": 0,
+      "zoom": 0
+    }
+  },
+  {
+    "name": "Midnight Matrix",
+    "moods": [
+      "Glacier",
+      "Velvet Dusk",
+      "Midnight Neon",
+      "Golden Hour"
+    ],
+    "scene": {
+      "preset": "grid",
+      "visualizer": "dotMatrix3d",
+      "particles": "neonRain",
+      "atmosphere": "smoke",
+      "wind": 0.3,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 1,
+      "bars": 128,
+      "kick": 0,
+      "pan": 0,
+      "zoom": 0
+    }
+  },
+  {
+    "name": "Velvet Vinyl",
+    "moods": [
+      "Velvet Dusk",
+      "Midnight Neon",
+      "Golden Hour",
+      "Glacier"
+    ],
+    "scene": {
+      "preset": "vinyl",
+      "visualizer": "vinylVu",
+      "particles": "embers",
+      "atmosphere": "gold",
+      "wind": 0.05,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 1,
+      "bars": 128,
+      "kick": 0,
+      "pan": 0,
+      "zoom": 0
+    }
+  },
+  {
+    "name": "Spike Halo",
+    "moods": [
+      "Golden Hour",
+      "Midnight Neon",
+      "Glacier",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "spike-halo",
+      "visualizer": "radialBars",
+      "particles": "flares",
+      "atmosphere": "prism",
+      "wind": 0.1,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 1,
+      "bars": 144,
+      "kick": 1.0,
+      "pan": 0,
+      "zoom": 0
+    }
+  },
+  {
+    "name": "Circular ECG / Pulse Ring",
+    "moods": [
+      "Midnight Neon",
+      "Golden Hour",
+      "Glacier",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "ecg-ring",
+      "visualizer": "ecgRing",
+      "particles": "stardust",
+      "atmosphere": "aurora",
+      "wind": 0.1,
+      "position": [
+        0,
+        0.04
+      ],
+      "scale": 0.94,
+      "opacity": 0.76,
+      "bars": 144,
+      "kick": 0.72,
+      "pan": 0.04,
+      "zoom": 0.08
+    }
+  },
+  {
+    "name": "Linear ECG / Horizon Pulse",
+    "moods": [
+      "Glacier",
+      "Golden Hour",
+      "Velvet Dusk",
+      "Midnight Neon"
+    ],
+    "scene": {
+      "preset": "ecg-line",
+      "visualizer": "ecgLine",
+      "particles": "champagne",
+      "atmosphere": "horizon",
+      "wind": 0.13,
+      "position": [
+        0,
+        0.13
+      ],
+      "scale": 0.94,
+      "opacity": 0.78,
+      "bars": 144,
+      "kick": 0.68,
+      "pan": -0.05,
+      "zoom": 0.07
+    }
+  },
+  {
+    "name": "Radial Spikes",
+    "moods": [
+      "Golden Hour",
+      "Glacier",
+      "Velvet Dusk",
+      "Midnight Neon"
+    ],
+    "scene": {
+      "preset": "radial-spikes",
+      "visualizer": "radialSpikes",
+      "particles": "flares",
+      "atmosphere": "prism",
+      "wind": 0.12,
+      "position": [
+        0,
+        0.02
+      ],
+      "scale": 0.9,
+      "opacity": 0.74,
+      "bars": 144,
+      "kick": 0.83,
+      "pan": 0.02,
+      "zoom": 0.05
+    }
+  },
+  {
+    "name": "Dual Mirror Wave",
+    "moods": [
+      "Velvet Dusk",
+      "Golden Hour",
+      "Glacier",
+      "Midnight Neon"
+    ],
+    "scene": {
+      "preset": "dual-mirror-wave",
+      "visualizer": "dualMirrorWave",
+      "particles": "embers",
+      "atmosphere": "dream",
+      "wind": -0.08,
+      "position": [
+        0,
+        0.06
+      ],
+      "scale": 0.96,
+      "opacity": 0.68,
+      "bars": 136,
+      "kick": 0.56,
+      "pan": 0.06,
+      "zoom": 0.06
+    }
+  },
+  {
+    "name": "Orbit Pulse Ring",
+    "moods": [
+      "Midnight Neon",
+      "Golden Hour",
+      "Glacier",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "orbit-pulse-ring",
+      "visualizer": "orbitPulseRing",
+      "particles": "neonRain",
+      "atmosphere": "smoke",
+      "wind": 0.08,
+      "position": [
+        0,
+        0.03
+      ],
+      "scale": 0.94,
+      "opacity": 0.72,
+      "bars": 128,
+      "kick": 0.62,
+      "pan": -0.03,
+      "zoom": 0.09
+    }
+  },
+  {
+    "name": "Neon Crown",
+    "moods": [
+      "Midnight Neon",
+      "Glacier",
+      "Velvet Dusk",
+      "Golden Hour"
+    ],
+    "scene": {
+      "preset": "neon-crown",
+      "visualizer": "neonCrown",
+      "particles": "stardust",
+      "atmosphere": null,
+      "stageLights": true,
+      "wind": 0.07,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 0.87,
+      "bars": 144,
+      "kick": 0.5,
+      "pan": 0,
+      "zoom": 0.04
+    }
+  },
+  {
+    "name": "Prism HUD",
+    "moods": [
+      "Midnight Neon",
+      "Glacier",
+      "Velvet Dusk",
+      "Golden Hour"
+    ],
+    "scene": {
+      "preset": "prism-hud",
+      "visualizer": "prismHud",
+      "particles": "stardust",
+      "atmosphere": null,
+      "stageLights": true,
+      "wind": -0.06,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 0.81,
+      "bars": 136,
+      "kick": 0.42,
+      "pan": 0,
+      "zoom": 0.04
+    }
+  }
+]

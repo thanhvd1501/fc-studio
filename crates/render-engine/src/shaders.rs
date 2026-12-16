@@ -27,6 +27,8 @@ pub const OUTPUT_WGSL: &str = include_str!("../../../assets/shaders/output.wgsl"
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShaderProgram {
     Background,
+    Scene,
+    Director,
     Layer,
     PostFx,
     Output,
@@ -34,7 +36,9 @@ pub enum ShaderProgram {
 
 impl ShaderProgram {
     /// Every program of the graph, in pipeline creation order.
-    pub const ALL: [ShaderProgram; 4] = [
+    pub const ALL: [ShaderProgram; 6] = [
+        ShaderProgram::Scene,
+        ShaderProgram::Director,
         ShaderProgram::Background,
         ShaderProgram::Layer,
         ShaderProgram::PostFx,
@@ -45,6 +49,8 @@ impl ShaderProgram {
     pub fn file_name(self) -> &'static str {
         match self {
             Self::Background => "background.wgsl",
+            Self::Scene => "scene.wgsl",
+            Self::Director => "director.wgsl",
             Self::Layer => "layer.wgsl",
             Self::PostFx => "postfx.wgsl",
             Self::Output => "output.wgsl",
@@ -55,6 +61,8 @@ impl ShaderProgram {
     pub fn embedded_source(self) -> &'static str {
         match self {
             Self::Background => BACKGROUND_WGSL,
+            Self::Scene => include_str!("../../../assets/shaders/scene.wgsl"),
+            Self::Director => include_str!("../../../assets/shaders/director.wgsl"),
             Self::Layer => LAYER_WGSL,
             Self::PostFx => POSTFX_WGSL,
             Self::Output => OUTPUT_WGSL,
@@ -72,9 +80,48 @@ impl ShaderProgram {
 /// The global uniforms and the full-screen vertex shader are prepended so a
 /// shader author only writes the fragment stage.
 pub fn assemble_source(program: ShaderProgram, fragment_body: &str) -> String {
-    format!(
-        "{GLOBALS_WGSL}\n{FULLSCREEN_WGSL}\n{fragment_body}\n"
-    )
+    let mut segments = vec![GLOBALS_WGSL, FULLSCREEN_WGSL];
+    segments.extend(parts(program).iter().map(|(_, source)| *source));
+    segments.push(fragment_body);
+    segments.join("\n")
+}
+
+macro_rules! shader_part {
+    ($file:literal) => {
+        (
+            $file,
+            include_str!(concat!("../../../assets/shaders/", $file)),
+        )
+    };
+}
+pub(crate) fn parts(program: ShaderProgram) -> &'static [(&'static str, &'static str)] {
+    match program {
+        ShaderProgram::Scene => &[
+            shader_part!("radial_bars.wgsl"),
+            shader_part!("silk_oscilloscope.wgsl"),
+            shader_part!("dot_matrix_3d.wgsl"),
+            shader_part!("liquid_wave.wgsl"),
+            shader_part!("vinyl_vu.wgsl"),
+            shader_part!("pulse_visualizers.wgsl"),
+            shader_part!("neon_stage.wgsl"),
+            shader_part!("atmosphere.wgsl"),
+        ],
+        ShaderProgram::Director => &[
+            shader_part!("transition_split.wgsl"),
+            shader_part!("transition_cube.wgsl"),
+            shader_part!("transition_shutter.wgsl"),
+            shader_part!("transition_zoom.wgsl"),
+            shader_part!("transition_whirl.wgsl"),
+            shader_part!("transition_slide.wgsl"),
+            shader_part!("transition_fade.wgsl"),
+            shader_part!("transition_iris.wgsl"),
+            shader_part!("transition_wipe.wgsl"),
+            shader_part!("transition_glitch.wgsl"),
+            shader_part!("transition_ripple.wgsl"),
+            shader_part!("transition_prism.wgsl"),
+        ],
+        _ => &[],
+    }
 }
 
 /// The complete embedded source of a program.

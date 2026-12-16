@@ -1,0 +1,42 @@
+[
+  {
+    "id": 0,
+    "name": "Cơ bản",
+    "category": "basic"
+  },
+  {
+    "id": 1,
+    "name": "Ánh vàng 24K lấp lánh",
+    "category": "lux"
+  },
+  {
+    "id": 2,
+    "name": "IMAX Anamorphic",
+    "category": "lux"
+  },
+  {
+    "id": 3,
+    "name": "Lăng kính kim cương",
+    "category": "lux"
+  },
+  {
+    "id": 4,
+    "name": "Rèm nhung",
+    "category": "lux"
+  },
+  {
+    "id": 5,
+    "name": "Thủy ngân lỏng",
+    "category": "lux"
+  },
+  {
+    "id": 6,
+    "name": "Đường mòn Spark",
+    "category": "lux"
+  },
+  {
+    "id": 7,
+    "name": "Khói mượt",
+    "category": "lux"
+  }
+]

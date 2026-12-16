@@ -70,8 +70,16 @@ impl TransformUniform {
         };
         Self {
             translation: [
-                if transform.x.is_finite() { transform.x } else { 0.0 },
-                if transform.y.is_finite() { transform.y } else { 0.0 },
+                if transform.x.is_finite() {
+                    transform.x
+                } else {
+                    0.0
+                },
+                if transform.y.is_finite() {
+                    transform.y
+                } else {
+                    0.0
+                },
             ],
             scale: [scale, scale],
             rotation: if transform.rotation.is_finite() {
@@ -127,7 +135,7 @@ impl MoodPaletteUniform {
 }
 
 /// The complete set of globals uploaded once per frame.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GlobalUniforms {
     pub time: TimeUniform,
     pub palette: MoodPaletteUniform,
@@ -195,7 +203,8 @@ impl GlobalUniforms {
     /// Byte layout of the spectrum storage buffer: bands then beat metrics.
     pub fn spectrum_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity((SPECTRUM_BAND_COUNT + 6) * 4);
-        for value in &self.spectrum {
+        for index in 0..SPECTRUM_BAND_COUNT {
+            let value = self.spectrum.get(index).copied().unwrap_or_default();
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         for value in [
@@ -217,26 +226,7 @@ impl GlobalUniforms {
 /// Malformed values fall back to opaque white so a bad palette entry can
 /// never produce NaNs in the render graph.
 pub fn srgb_hex_to_linear(value: &str) -> [f32; 4] {
-    let trimmed = value.trim().trim_start_matches('#');
-    if trimmed.len() != 6 && trimmed.len() != 8 {
-        return [1.0, 1.0, 1.0, 1.0];
-    }
-    let mut channels = [1.0_f32; 4];
-    for (index, slot) in channels.iter_mut().enumerate() {
-        let start = index * 2;
-        let end = start + 2;
-        let Ok(byte) = u8::from_str_radix(&trimmed[start..end], 16) else {
-            return [1.0, 1.0, 1.0, 1.0];
-        };
-        *slot = byte as f32 / 255.0;
-    }
-    let alpha = channels[3];
-    [
-        srgb_to_linear(channels[0]),
-        srgb_to_linear(channels[1]),
-        srgb_to_linear(channels[2]),
-        alpha,
-    ]
+    parse_palette_color(value).unwrap_or([1.0; 4])
 }
 
 /// The sRGB electro-optical transfer function, inverted for linear light.
@@ -251,17 +241,19 @@ pub fn srgb_to_linear(value: f32) -> f32 {
 /// Parse a CSS-like hex colour into the linear RGBA used by the shaders.
 pub fn parse_palette_color(value: &str) -> Result<[f32; 4], AppError> {
     let trimmed = value.trim().trim_start_matches('#');
-    if trimmed.len() != 6 && trimmed.len() != 8 {
+    if !trimmed.is_ascii() || (trimmed.len() != 6 && trimmed.len() != 8) {
         return Err(AppError::validation(format!(
             "palette colour '{value}' must be #RRGGBB or #RRGGBBAA"
         )));
     }
     let mut channels = [1.0_f32; 4];
-    for (index, slot) in channels.iter_mut().enumerate() {
+    for (index, slot) in channels.iter_mut().take(trimmed.len() / 2).enumerate() {
         let start = index * 2;
         let end = start + 2;
         let byte = u8::from_str_radix(&trimmed[start..end], 16).map_err(|_| {
-            AppError::validation(format!("palette colour '{value}' contains invalid hex digits"))
+            AppError::validation(format!(
+                "palette colour '{value}' contains invalid hex digits"
+            ))
         })?;
         *slot = byte as f32 / 255.0;
     }
@@ -302,10 +294,17 @@ mod tests {
         uniforms.beat.onset = 0.25;
         let bytes = uniforms.spectrum_bytes();
         assert_eq!(bytes.len(), (SPECTRUM_BAND_COUNT + 6) * 4);
-        assert_eq!(f32::from_le_bytes(bytes[0..4].try_into().expect("band")), 0.5);
+        assert_eq!(
+            f32::from_le_bytes(bytes[0..4].try_into().expect("band")),
+            0.5
+        );
         let onset_offset = SPECTRUM_BAND_COUNT * 4 + 5 * 4;
         assert_eq!(
-            f32::from_le_bytes(bytes[onset_offset..onset_offset + 4].try_into().expect("onset")),
+            f32::from_le_bytes(
+                bytes[onset_offset..onset_offset + 4]
+                    .try_into()
+                    .expect("onset")
+            ),
             0.25
         );
     }

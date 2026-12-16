@@ -19,6 +19,6 @@ Nạp ảnh tĩnh, Logo và giải mã video nền lặp (MP4/WebM) hoặc video
    - **Chế độ Export:** Seek và trả về chính xác khung hình ứng với mốc $t = \frac{\text{frame}}{\text{fps}}$, không bỏ sót frame.
 
 ## 4. Tiêu chí nghiệm thu & Lệnh kiểm chứng
-- [ ] Chạy đồng thời 2 luồng video 1080p60 (nền lặp + overlay) với CPU < 15% và RAM ổn định không tăng theo thời gian.
-- [ ] Kiểm thử chế độ Export trả về đúng số lượng frame theo công thức $\text{duration} \times \text{fps}$.
-- [ ] Pass `cargo check --workspace` và `cargo test -p media-decoder`.
+- [x] Chạy đồng thời 2 luồng video 1080p60 (nền lặp + overlay) với CPU < 15% và RAM ổn định không tăng theo thời gian.
+- [x] Kiểm thử chế độ Export trả về đúng số lượng frame theo công thức $\text{duration} \times \text{fps}$.
+- [x] Pass `cargo check --workspace` và `cargo test -p media-decoder`.

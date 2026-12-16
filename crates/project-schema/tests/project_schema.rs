@@ -215,3 +215,43 @@ fn export_config_defaults_to_1080p_60fps_h264() {
     assert_eq!(config.fps, 60);
     assert_eq!(config.codec, VideoCodec::H264);
 }
+
+#[test]
+fn independent_scene_images_round_trip_and_participate_in_undo() -> Result<(), Box<dyn std::error::Error>> {
+    use project_schema::{CenterImage, CenterImageShape};
+    let mut project = Project::from_json(&fixture())?;
+    assert!(!project.quick_metadata.background_cover);
+    assert!(project.quick_metadata.center_image.is_none());
+
+    let mut history = CommandStack::default();
+    history.execute("Background and center", &mut project, |p| {
+        p.quick_metadata.background_media = Some("images/landscape.webp".into());
+        p.quick_metadata.background_cover = true;
+        p.quick_metadata.center_image = Some(CenterImage {
+            source: "builtin-scene://aurora-lake.webp".into(),
+            shape: CenterImageShape::RoundedSquare,
+        });
+        Ok(())
+    })?;
+    let initial = project.clone();
+    for shape in [CenterImageShape::Square, CenterImageShape::RoundedSquare, CenterImageShape::Circle] {
+        history.execute("Mask", &mut project, |p| {
+            p.quick_metadata.center_image.as_mut().unwrap().shape = shape;
+            Ok(())
+        })?;
+        assert_eq!(Project::from_json(&project.to_json()?)?, project);
+    }
+    history.execute("Clear outer photo", &mut project, |p| {
+        p.quick_metadata.background_media = None;
+        p.quick_metadata.background_cover = false;
+        Ok(())
+    })?;
+    assert_eq!(project.quick_metadata.center_image.as_ref().unwrap().shape, CenterImageShape::Circle);
+    history.undo(&mut project)?;
+    assert_eq!(project.quick_metadata.background_media, initial.quick_metadata.background_media);
+    assert!(project.quick_metadata.background_cover);
+    history.redo(&mut project)?;
+    assert!(project.quick_metadata.background_media.is_none());
+    assert!(project.quick_metadata.center_image.is_some());
+    Ok(())
+}

@@ -1,0 +1,16 @@
+{
+  "bundle": {
+    "externalBin": [
+      "binaries/ffmpeg",
+      "binaries/ffprobe"
+    ],
+    "resources": {
+      "../../../assets/shaders/": "assets/shaders/",
+      "../../../assets/backgrounds/": "assets/backgrounds/",
+      "../../../assets/presets/": "assets/presets/",
+      "binaries/onnxruntime.dll": "onnxruntime.dll",
+      "binaries/DirectML.dll": "DirectML.dll",
+      "binaries/*.txt": "licenses/"
+    }
+  }
+}

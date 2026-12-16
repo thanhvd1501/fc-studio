@@ -1,39 +1,3 @@
-// Background pass.
-// Draws the static mood background, an optional NV12 video plane converted
-// from limited-range BT.709 to linear light, or a 3D depth-parallax field.
-
-struct BackgroundParams {
-    // 0 = solid colour, 1 = NV12 video, 2 = depth parallax
-    mode: u32,
-    _padding: vec3<u32>,
-    // Parallax strength in normalized units.
-    parallax: f32,
-    // Tint applied over the generated background.
-    tint: vec4<f32>,
-};
-
-@group(1) @binding(0) var<uniform> background: BackgroundParams;
-@group(1) @binding(1) var video_y: texture_2d<f32>;
-@group(1) @binding(2) var video_uv: texture_2d<f32>;
-@group(1) @binding(3) var video_sampler: sampler;
-
-// Limited-range BT.709 YUV code values to linear-light RGB.
-fn nv12_to_linear(y_code: f32, uv_code: vec2<f32>) -> vec3<f32> {
-    let y = (y_code * 255.0 - 16.0) / 219.0;
-    let uv = (uv_code * 255.0 - vec2<f32>(128.0)) / 224.0;
-    let nonlinear = vec3<f32>(
-        y + 1.5748 * uv.y,
-        y - 0.1873 * uv.x - 0.4681 * uv.y,
-        y + 1.8556 * uv.x
-    );
-    let power_input = max((nonlinear + vec3<f32>(0.099)) / 1.099, vec3<f32>(0.0));
-    return select(
-        nonlinear / 4.5,
-        pow(power_input, vec3<f32>(1.0 / 0.45)),
-        nonlinear >= vec3<f32>(0.081)
-    );
-}
-
 // Procedural depth field used by the parallax background mode.
 fn depth_field(uv: vec2<f32>) -> f32 {
     let scaled = uv * vec2<f32>(6.0, 3.0);
@@ -45,25 +9,66 @@ fn depth_field(uv: vec2<f32>) -> f32 {
     return height * (1.0 - local.x * local.y * 0.5);
 }
 
+// CSS-style cover: narrow the sampled dimension, preserving image proportions.
+fn cover_uv(uv: vec2<f32>, image_size: vec2<u32>, target_aspect: f32) -> vec2<f32> {
+    let image_aspect = f32(image_size.x) / f32(image_size.y);
+    let crop = vec2<f32>(min(target_aspect / image_aspect, 1.0), min(image_aspect / target_aspect, 1.0));
+    return (uv - 0.5) * crop + 0.5;
+}
+
+fn scene_image_aspect() -> f32 {
+    // The frame size is preferred; retain compatibility with older hot-reload callers.
+    return select(globals.aspect_ratio, params.effects.y, params.effects.y > 0.0);
+}
+
+fn center_image(under: vec3<f32>, uv: vec2<f32>, shape: f32) -> vec3<f32> {
+    // Normalize both axes in units of frame height; the tile occupies 58%
+    // of the shorter dimension so squares and circles survive portrait layouts.
+    let aspect = scene_image_aspect();
+    let p = (uv - 0.5) * vec2<f32>(aspect, 1.0);
+    let half_size = 0.29 * min(1.0, aspect);
+    let radius = select(0.0, half_size * 0.23, shape == 2.0);
+    let q = abs(p) - (half_size - radius);
+    let box_sd = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+    let sd = select(box_sd, length(p) - half_size, shape == 3.0);
+    let aa = max(fwidth(sd), 0.0001);
+    let mask = 1.0 - smoothstep(-aa, aa, sd);
+    let shadow = 1.0 - 0.19 * exp(-max(sd, 0.0) / (0.11 * half_size));
+    let tile_uv = p / (2.0 * half_size) + 0.5;
+    let photo = textureSampleLevel(backdrop, linear_sampler, cover_uv(tile_uv, textureDimensions(backdrop, 0), 1.0), 0.0);
+    // The PNG/WebP alpha reveals the full-scene background beneath the tile.
+    return mix(under * mix(shadow, 1.0, mask), photo.rgb, mask * photo.a);
+}
+
 @fragment
 fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
     var color: vec3<f32>;
 
-    if background.mode == 1u {
+    if params.options.x == 1.0 {
         // NV12 video: the UV plane is half resolution and interleaved U/V.
-        let y_sample = textureSample(video_y, video_sampler, uv).r;
-        let uv_sample = textureSample(video_uv, video_sampler, uv).rg;
+        let y_sample = textureSample(source_texture, linear_sampler, uv).r;
+        let uv_sample = textureSample(auxiliary, linear_sampler, uv).rg;
         color = nv12_to_linear(y_sample, uv_sample);
-    } else if background.mode == 2u {
+    } else if params.options.x == 2.0 {
         // Depth parallax: sample the field twice with an offset driven by the
         // pointer-free parallax amount, then shade by the height difference.
-        let shift = vec2<f32>(background.parallax, background.parallax * 0.35);
+        let shift = vec2<f32>(params.options.y, params.options.y * 0.35);
         let near = depth_field(uv);
         let far = depth_field(uv + shift);
         let relief = clamp((near - far) * 4.0 + 0.5, 0.0, 1.0);
         let base = mix(globals.palette_background.rgb, globals.palette_primary.rgb, relief * 0.6);
         color = base * (0.85 + 0.15 * relief);
+    } else if params.options.x == 3.0 || params.options.x == 4.0 {
+        var sample_uv = uv;
+        if params.options.w > 0.0 {
+            sample_uv = cover_uv(sample_uv, textureDimensions(source_texture, 0), scene_image_aspect());
+        }
+        if params.options.x == 4.0 {
+            let depth = textureSample(auxiliary, linear_sampler, sample_uv).r - 0.5;
+            sample_uv += params.options.yz * depth;
+        }
+        color = textureSample(source_texture, linear_sampler, sample_uv).rgb;
     } else {
         // Solid mood background with a slow audio-reactive gradient.
         let energy = spectrum_at(0.35);
@@ -75,6 +80,9 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         );
     }
 
-    color = mix(color, color * background.tint.rgb, background.tint.a);
+    color = mix(color, color * params.color.rgb, params.color.a);
+    if params.effects.x > 0.0 {
+        color = center_image(color, uv, params.effects.x);
+    }
     return vec4<f32>(color, 1.0);
 }

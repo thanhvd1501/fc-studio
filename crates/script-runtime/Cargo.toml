@@ -7,3 +7,5 @@ publish = false
 
 [dependencies]
 project-schema.workspace = true
+rhai = { version = "1", features = ["sync","no_module","no_function","no_object","no_index","no_custom_syntax"] }
+naga = { version = "24", features = ["wgsl-in"] }

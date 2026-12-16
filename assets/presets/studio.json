@@ -1,0 +1,44 @@
+[
+  {
+    "name": "Atmosphere Pro",
+    "master": 0,
+    "atmosphere": "aurora",
+    "particles": null
+  },
+  {
+    "name": "Hạt cao cấp",
+    "master": 2,
+    "atmosphere": null,
+    "particles": "champagne"
+  },
+  {
+    "name": "Mạng xã hội 4K",
+    "master": 1,
+    "atmosphere": "prism",
+    "particles": "neonRain"
+  },
+  {
+    "name": "Bản ballad và bolero",
+    "master": 4,
+    "atmosphere": "gold",
+    "particles": "embers"
+  },
+  {
+    "name": "Ánh sáng & Laser",
+    "master": 3,
+    "atmosphere": "prism",
+    "particles": "flares"
+  },
+  {
+    "name": "Phổ",
+    "master": 5,
+    "atmosphere": null,
+    "particles": "stardust"
+  },
+  {
+    "name": "HUD & Đồng hồ đo",
+    "master": 4,
+    "atmosphere": "horizon",
+    "particles": null
+  }
+]

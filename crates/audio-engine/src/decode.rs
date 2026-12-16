@@ -6,7 +6,7 @@ use project_schema::AppError;
 use rubato::{FftFixedInOut, Resampler};
 use symphonia::core::{
     audio::SampleBuffer,
-    codecs::DecoderOptions,
+    codecs::{DecoderOptions, CODEC_TYPE_PCM_S16LE},
     errors::Error as DecodeError,
     formats::FormatOptions,
     io::{MediaSource, MediaSourceStream},
@@ -39,6 +39,7 @@ fn decode_source(
     if let Some(extension) = extension {
         hint.with_extension(extension);
     }
+    let encoded_len = source.byte_len().unwrap_or(0);
     let stream = MediaSourceStream::new(source, Default::default());
     let options = FormatOptions {
         enable_gapless: true,
@@ -55,8 +56,28 @@ fn decode_source(
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(decode_error)?;
+    // The demuxer already supplies interleaved LE samples for ordinary PCM16
+    // stereo WAV. Convert those packets directly, avoiding two planar copies.
+    let params = &track.codec_params;
+    let direct_pcm_rate = params.sample_rate.filter(|rate| {
+        *rate > 0
+            && params.codec == CODEC_TYPE_PCM_S16LE
+            && params.channels.is_some_and(|c| c.count() == CHANNELS)
+            && params.bits_per_sample == Some(16)
+            && params.bits_per_coded_sample.unwrap_or(16) == 16
+    });
+    let capacity = if direct_pcm_rate.is_some() {
+        params
+            .n_frames
+            .unwrap_or(0)
+            .min(encoded_len / 4)
+            .min(16_000_000) as usize
+            * CHANNELS
+    } else {
+        0
+    };
     let mut sample_rate = None;
-    let mut samples = Vec::new();
+    let mut samples = Vec::with_capacity(capacity);
     let mut conversion = None;
     loop {
         let packet = match format.next_packet() {
@@ -69,6 +90,22 @@ fn decode_source(
             Err(error) => return Err(decode_error(error)),
         };
         if packet.track_id() != track_id {
+            continue;
+        }
+        if let Some(rate) = direct_pcm_rate {
+            if packet.data.len() % 4 != 0 {
+                return Err(AppError::new(
+                    "audio_decode",
+                    "incomplete stereo PCM packet",
+                ));
+            }
+            samples.extend(
+                packet
+                    .data
+                    .chunks_exact(2)
+                    .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0),
+            );
+            sample_rate = Some(rate);
             continue;
         }
         let decoded = decoder.decode(&packet).map_err(decode_error)?;
@@ -111,16 +148,16 @@ fn decode_source(
             "The file contains no decoded audio frames",
         ));
     }
-    if samples.iter().any(|sample| !sample.is_finite()) {
-        return Err(AppError::new(
-            "audio_samples",
-            "Audio contains non-finite samples",
-        ));
+    // A complete stereo packet of i16 samples always yields finite f32 pairs.
+    // All other codecs still pass through AudioBuffer's validation.
+    if direct_pcm_rate == Some(SAMPLE_RATE) {
+        return Ok(AudioBuffer { samples });
     }
     if rate == SAMPLE_RATE {
         AudioBuffer::new(samples)
     } else {
-        AudioBuffer::new(resample_stereo(&samples, rate)?)
+        let source = AudioBuffer::new(samples)?;
+        AudioBuffer::new(resample_stereo(source.samples(), rate)?)
     }
 }
 

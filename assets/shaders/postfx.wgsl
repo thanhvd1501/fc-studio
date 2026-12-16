@@ -1,33 +1,3 @@
-// Post-FX pass.
-// Dual Kawase bloom, chromatic aberration, vignette and harmonic colour
-// grading, all applied in the linear working space before tone mapping.
-
-struct PostFxParams {
-    // Bloom strength in [0,1].
-    bloom: f32,
-    // Bloom threshold in linear luminance.
-    threshold: f32,
-    // Bloom sample radius in pixels.
-    radius: f32,
-    // Chromatic aberration strength in pixels.
-    aberration: f32,
-    // Vignette strength in [0,1].
-    vignette: f32,
-    // Harmonic colour grading lift in [-1,1].
-    lift: f32,
-    // Harmonic colour grading gain in [0,2].
-    gain: f32,
-    // Harmonic colour grading saturation in [0,2].
-    saturation: f32,
-    // Angular rotation applied to the colour wheels, in radians.
-    hue_rotation: f32,
-};
-
-@group(1) @binding(0) var<uniform> postfx: PostFxParams;
-@group(1) @binding(1) var source_texture: texture_2d<f32>;
-@group(1) @binding(2) var bloom_texture: texture_2d<f32>;
-@group(1) @binding(3) var linear_sampler: sampler;
-
 // Rec.709 relative luminance of a linear colour.
 fn luminance(color: vec3<f32>) -> f32 {
     return dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -55,34 +25,49 @@ fn rotate_hue(color: vec3<f32>, angle: f32) -> vec3<f32> {
 }
 
 @fragment
+fn downsample(in: FullscreenOut) -> @location(0) vec4<f32> {
+    let step = 1.0 / vec2<f32>(textureDimensions(source_texture));
+    let rgb = (textureSample(source_texture, linear_sampler, in.uv).rgb + kawase_tap(in.uv, step)) * 0.5;
+    let l = max(luminance(rgb), 0.00001);
+    return vec4<f32>(rgb * max(l - params.options.y, 0.0) / l, 1.0);
+}
+
+@fragment
+fn upsample(in: FullscreenOut) -> @location(0) vec4<f32> {
+    let step = params.options.z / vec2<f32>(textureDimensions(source_texture));
+    let x = vec2<f32>(step.x, 0.0);
+    let y = vec2<f32>(0.0, step.y);
+    let axial = textureSample(source_texture,linear_sampler,in.uv+x).rgb + textureSample(source_texture,linear_sampler,in.uv-x).rgb
+              + textureSample(source_texture,linear_sampler,in.uv+y).rgb + textureSample(source_texture,linear_sampler,in.uv-y).rgb;
+    return vec4<f32>((axial + 8.0*kawase_tap(in.uv, step*0.5))/12.0, 1.0);
+}
+@fragment
 fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let texel = 1.0 / vec2<f32>(textureDimensions(source_texture));
     let center = uv - vec2<f32>(0.5);
 
     // Chromatic aberration: sample R and B along the radial direction.
-    let aberration_offset = center * postfx.aberration * 0.01;
-    var color = vec3<f32>(
-        textureSample(source_texture, linear_sampler, uv + aberration_offset).r,
-        textureSample(source_texture, linear_sampler, uv).g,
-        textureSample(source_texture, linear_sampler, uv - aberration_offset).b
-    );
+    let aberration_offset = center * params.options.w * texel;
+    var color = textureSample(source_texture, linear_sampler, uv).rgb;
+    if params.options.w != 0.0 {
+        color.r = textureSample(source_texture, linear_sampler, uv + aberration_offset).r;
+        color.b = textureSample(source_texture, linear_sampler, uv - aberration_offset).b;
+    }
 
     // Dual Kawase bloom, using the pre-blurred bloom texture.
-    let bloom = textureSample(bloom_texture, linear_sampler, uv).rgb;
-    let bloom_mask = smoothstep(postfx.threshold, postfx.threshold + 0.35, luminance(color));
-    color = color + bloom * postfx.bloom * bloom_mask;
-
+    let bloom = textureSample(auxiliary, linear_sampler, uv).rgb;
+    color += bloom * params.options.x;
     // Harmonic colour grading: lift, gain, hue rotation, saturation.
-    color = color * (postfx.gain + 1.0) + vec3<f32>(postfx.lift * 0.15);
-    color = rotate_hue(color, postfx.hue_rotation);
+    color = color * params.color.z + vec3<f32>(params.color.y * 0.15);
+    if params.effects.x != 0.0 { color = rotate_hue(color, params.effects.x); }
     let grey = vec3<f32>(luminance(color));
-    color = mix(grey, color, postfx.saturation);
+    color = mix(grey, color, params.color.w);
 
     // Vignette.
     let dist = length(center * vec2<f32>(globals.aspect_ratio, 1.0));
-    let falloff = smoothstep(0.85, 0.25, dist);
-    color = color * mix(1.0, falloff, postfx.vignette);
+    let falloff = (1.0 - smoothstep(0.25, 0.85, dist));
+    color = color * mix(1.0, falloff, params.color.x);
 
     return vec4<f32>(max(color, vec3<f32>(0.0)), 1.0);
 }
