@@ -2,7 +2,7 @@ mod editor;
 mod inspector;
 mod text;
 mod exports;
-mod scene_images;
+mod file_picker;
 mod renderer;
 #[cfg(windows)]
 mod preview_media;
@@ -97,7 +97,8 @@ fn binding_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             set_viewport_rect,
-            scene_images::choose_scene_image,
+            file_picker::choose_scene_image,
+            file_picker::choose_audio_file,
             text::text_fonts,
             text::text_import_font,
             text::text_parse,

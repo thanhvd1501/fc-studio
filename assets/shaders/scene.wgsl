@@ -20,10 +20,18 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         case 9u: {light = orbit_pulse_ring(p);}
         case 10u: {light = neon_ring(p, false) * tile_clearance(center);}
         case 11u: {light = (neon_ring(p, true) + prism_ribbons(p)) * tile_clearance(center);}
+        case 12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u, 20u, 21u: {
+            light = rhythm_scene(p, u32(params.options.x)) * tile_clearance(center);
+        }
+        case 22u, 23u, 24u, 25u, 26u: {
+            light = illustrated_stage(p, u32(params.options.x)) * tile_clearance(center);
+        }
         default: {light = vec3<f32>(0.0);}
     }
     var color = textureSampleLevel(source_texture, linear_sampler, in.uv, 0.0).rgb + light * params.transform.w;
     if params.options.z > 0.0 {color += atmosphere(center, u32(params.options.z));}
-    if params.options.w > 0.0 {color += stage_lights(center) * tile_clearance(center);}
+    // These stages aim their own lights from landmarks in the artwork.
+    let aimed = params.options.x == 22.0 || params.options.x == 23.0 || params.options.x == 25.0;
+    if params.options.w > 0.0 && !aimed {color += stage_lights(center) * tile_clearance(center);}
     return vec4<f32>(color, 1.0);
 }

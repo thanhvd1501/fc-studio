@@ -1,13 +1,36 @@
 import {test, expect} from '@playwright/test'
 import {readFileSync} from 'node:fs'
 
-test('built-in backgrounds are independently replaceable and center masks survive undo', async ({page}) => {
+test.beforeEach(async ({page}) => {
   const fixture=JSON.parse(readFileSync('../../crates/project-schema/tests/fixtures/full-project.mvproj','utf8'))
   await page.goto('/')
   await page.evaluate(async p=>{
     const {useEditor}=await import('/src/stores/editor.ts')
     useEditor.setState({project:p,past:[],future:[]})
   },fixture)
+})
+
+test('each built-in photo loads in the gallery and applies to both image slots', async ({page})=>{
+  test.slow() // Scroll to and exercise both assignments for every photo.
+  const gallery=page.getByRole('group',{name:'Ảnh có sẵn'})
+  const photos=gallery.locator('.scene-image-gallery button')
+  const files=readFileSync('../../assets/backgrounds/gallery.txt','utf8').trim().split(/\r?\n/)
+  expect(files.length).toBeGreaterThanOrEqual(13)
+  await expect(photos).toHaveCount(files.length)
+  for(const [index,file] of files.entries()){
+    const button=photos.nth(index)
+    await expect(button).toBeEnabled()
+    await gallery.getByRole('button',{name:'Dùng làm nền lớn'}).click()
+    await button.click()
+    await expect(page.getByLabel('Đường dẫn nền lớn')).toHaveValue('builtin-scene://'+file)
+    await gallery.getByRole('button',{name:'Dùng làm ảnh giữa'}).click()
+    await button.click()
+    await expect(page.getByLabel('Đường dẫn ảnh giữa')).toHaveValue('builtin-scene://'+file)
+    await button.locator('img').evaluate(img=>img.decode())
+  }
+})
+
+test('built-in backgrounds are independently replaceable and center masks survive undo', async ({page}) => {
   const gallery=page.getByRole('group',{name:'Ảnh có sẵn'})
   for (const name of ['Aurora Lake','Neon Ridges','Velvet Orbit']) {
     await expect(gallery.getByRole('button',{name,exact:true})).toBeEnabled()
@@ -42,7 +65,7 @@ test('built-in backgrounds are independently replaceable and center masks surviv
   })
   expect(saved.backgroundMedia).toBe('builtin-scene://aurora-lake.webp')
   expect(saved.backgroundCover).toBe(true)
-  expect(saved.centerImage).toEqual({source:'builtin-scene://velvet-orbit.webp',shape:'square'})
+  expect(saved.centerImage).toEqual({source:'builtin-scene://velvet-orbit.webp',shape:'square',sizePercent:58})
 
   await page.getByRole('button',{name:'Gỡ nền lớn',exact:true}).click()
   await expect(background).toHaveCount(0)
@@ -52,5 +75,47 @@ test('built-in backgrounds are independently replaceable and center masks surviv
   await page.getByRole('button',{name:'Gỡ ảnh giữa',exact:true}).click()
   await expect(center).toHaveCount(0)
   await expect(background).toBeVisible()
+})
+
+test('center image drag previews live, creates one undo step and preserves the full frame', async ({page})=>{
+  const slider=page.getByRole('slider',{name:'Kích thước ảnh giữa'})
+  const gallery=page.getByRole('group',{name:'Ảnh có sẵn'})
+  const tile=page.locator('.scene-photo-tile')
+  const percent=()=>tile.evaluate(t=>{
+    const {width,height}=t.parentElement.getBoundingClientRect()
+    return Math.round(100*t.getBoundingClientRect().width/Math.min(width,height))
+  })
+  await expect(slider).toBeDisabled()
+  await gallery.getByRole('button',{name:'Arctic Glass'}).click()
+  const outer=page.locator('.scene-photo-full')
+  const original=await outer.boundingBox()
+  await gallery.getByRole('button',{name:'Dùng làm ảnh giữa'}).click()
+  await gallery.getByRole('button',{name:'Midnight Metropolis'}).click()
+  await expect(slider).toHaveValue('58')
+  expect(await percent()).toBe(58)
+  await slider.scrollIntoViewIfNeeded()
+  const {x,y,width,height}=await slider.boundingBox()
+  await page.mouse.move(x+width*0.54,y+height/2)
+  await page.mouse.down()
+  await page.mouse.move(x+width*0.19,y+height/2,{steps:8})
+  const small=await percent()
+  expect(small).toBeLessThan(42)
+  await page.mouse.up()
+  expect(await percent()).toBe(small)
+  await page.getByRole('button',{name:'Undo',exact:true}).click()
+  expect(await percent()).toBe(58)
+  await page.getByRole('button',{name:'Redo',exact:true}).click()
+  expect(await percent()).toBe(small)
+  await slider.press('End')
+  expect(await percent()).toBe(100)
+  await gallery.getByRole('button',{name:'Amethyst Cavern'}).click()
+  await page.getByLabel('Hình ảnh giữa').selectOption('circle')
+  expect(await percent()).toBe(100)
+  await slider.press('Home')
+  expect(await percent()).toBe(10)
+  await page.getByRole('button',{name:'Đặt lại kích thước ảnh giữa'}).click()
+  expect(await percent()).toBe(58)
+  expect(await outer.boundingBox()).toEqual(original)
+  await expect(page.getByLabel('Đường dẫn nền lớn')).toHaveValue('builtin-scene://arctic-glass.webp')
 })
 

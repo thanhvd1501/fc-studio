@@ -31,24 +31,31 @@ fn mp4_export_uses_both_built_in_scene_images() -> Result<(), Box<dyn Error>> {
     project.quick_metadata.center_image = Some(CenterImage {
         source: "builtin-scene://neon-ridges.webp".into(),
         shape: CenterImageShape::Circle,
+        size_percent: 58,
     });
-    let after = make(project, &temp.path().join("two-images.mp4"))?;
-    let average_delta = |x: std::ops::Range<usize>, y: std::ops::Range<usize>| -> f32 {
+    let after = make(project.clone(), &temp.path().join("two-images.mp4"))?;
+    project.quick_metadata.center_image.as_mut().unwrap().size_percent = 18;
+    let smaller = make(project, &temp.path().join("small-center.mp4"))?;
+    let average_delta = |image: &[u8], x: std::ops::Range<usize>, y: std::ops::Range<usize>| -> f32 {
         let mut sum = 0;
         let mut count = 0;
         for row in y {
             for col in x.clone() {
                 let offset = (row * 160 + col) * 3;
                 for channel in 0..3 {
-                    sum += u32::from(before[offset + channel].abs_diff(after[offset + channel]));
+                    sum += u32::from(before[offset + channel].abs_diff(image[offset + channel]));
                     count += 1;
                 }
             }
         }
         sum as f32 / count as f32
     };
-    let inside = average_delta(70..90, 35..55);
-    let outside = average_delta(3..22, 6..25);
+    let inside = average_delta(&after, 70..90, 35..55);
+    let outside = average_delta(&after, 3..22, 6..25);
+    let edge = average_delta(&after, 95..101, 38..52);
+    let exposed = average_delta(&smaller, 95..101, 38..52);
+    assert!(average_delta(&smaller, 76..84, 41..49) > 8.0, "smaller photo missing");
+    assert!(edge > 4.0 * exposed, "resizing must expose the background: {edge} vs {exposed}");
     eprintln!("Encoded color difference with center photo: {inside:.2} inside, {outside:.2} outside");
     let center = (45 * 160 + 80) * 3;
     eprintln!("Encoded center RGB: {:?} -> {:?}", &before[center..center+3], &after[center..center+3]);

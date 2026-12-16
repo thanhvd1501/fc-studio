@@ -338,5 +338,415 @@
       "pan": 0,
       "zoom": 0.04
     }
+  },
+  {
+    "name": "Frost Lotus",
+    "moods": [
+      "Glacier",
+      "Golden Hour",
+      "Midnight Neon",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "frost-lotus",
+      "visualizer": "frostLotus",
+      "particles": "stardust",
+      "atmosphere": null,
+      "stageLights": false,
+      "wind": 0.06,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 0.89,
+      "bars": 144,
+      "kick": 0.33,
+      "pan": 0,
+      "zoom": 0.045
+    }
+  },
+  {
+    "name": "Skyline FM",
+    "moods": [
+      "Midnight Neon",
+      "Glacier",
+      "Golden Hour",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "skyline-fm",
+      "visualizer": "skylineFm",
+      "particles": "stardust",
+      "atmosphere": null,
+      "stageLights": false,
+      "wind": -0.08,
+      "position": [
+        0,
+        0.245
+      ],
+      "scale": 1,
+      "opacity": 0.78,
+      "bars": 134,
+      "kick": 0.45,
+      "pan": 0.035,
+      "zoom": 0.04
+    }
+  },
+  {
+    "name": "Dune Echo",
+    "moods": [
+      "Velvet Dusk",
+      "Glacier",
+      "Golden Hour",
+      "Midnight Neon"
+    ],
+    "scene": {
+      "preset": "dune-echo",
+      "visualizer": "duneEcho",
+      "particles": null,
+      "atmosphere": null,
+      "stageLights": false,
+      "wind": 0.12,
+      "position": [
+        0,
+        0.205
+      ],
+      "scale": 1,
+      "opacity": 0.95,
+      "bars": 132,
+      "kick": 0.25,
+      "pan": -0.045,
+      "zoom": 0.04
+    }
+  },
+  {
+    "name": "Eclipse Transit",
+    "moods": [
+      "Golden Hour",
+      "Glacier",
+      "Midnight Neon",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "eclipse-transit",
+      "visualizer": "eclipseTransit",
+      "particles": null,
+      "atmosphere": null,
+      "stageLights": false,
+      "wind": 0.08,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 0.83,
+      "bars": 144,
+      "kick": 0.42,
+      "pan": 0,
+      "zoom": 0.06
+    }
+  },
+  {
+    "name": "Jade Cascade",
+    "moods": [
+      "Midnight Neon",
+      "Glacier",
+      "Golden Hour",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "jade-cascade",
+      "visualizer": "jadeCascade",
+      "particles": "stardust",
+      "atmosphere": null,
+      "stageLights": false,
+      "wind": 0.14,
+      "position": [
+        0,
+        -0.23
+      ],
+      "scale": 1,
+      "opacity": 0.94,
+      "bars": 136,
+      "kick": 0.32,
+      "pan": 0.02,
+      "zoom": 0.035
+    }
+  },
+  {
+    "name": "Tidal Helix",
+    "moods": [
+      "Glacier",
+      "Golden Hour",
+      "Midnight Neon",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "tidal-helix",
+      "visualizer": "tidalHelix",
+      "particles": null,
+      "atmosphere": null,
+      "stageLights": false,
+      "wind": -0.09,
+      "position": [
+        0,
+        0.18
+      ],
+      "scale": 1,
+      "opacity": 0.87,
+      "bars": 144,
+      "kick": 0.38,
+      "pan": -0.03,
+      "zoom": 0.06
+    }
+  },
+  {
+    "name": "Voltage Gate",
+    "moods": [
+      "Golden Hour",
+      "Glacier",
+      "Midnight Neon",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "voltage-gate",
+      "visualizer": "voltageGate",
+      "particles": null,
+      "atmosphere": null,
+      "stageLights": true,
+      "wind": 0.07,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 0.81,
+      "opacity": 0.89,
+      "bars": 136,
+      "kick": 0.56,
+      "pan": 0,
+      "zoom": 0.06
+    }
+  },
+  {
+    "name": "Stereo Drift",
+    "moods": [
+      "Midnight Neon",
+      "Glacier",
+      "Golden Hour",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "stereo-drift",
+      "visualizer": "stereoDrift",
+      "particles": null,
+      "atmosphere": null,
+      "stageLights": true,
+      "wind": -0.08,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 0.94,
+      "opacity": 0.89,
+      "bars": 144,
+      "kick": 0.52,
+      "pan": 0,
+      "zoom": 0.04
+    }
+  },
+  {
+    "name": "Polar Compass",
+    "moods": [
+      "Glacier",
+      "Golden Hour",
+      "Midnight Neon",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "polar-compass",
+      "visualizer": "polarCompass",
+      "particles": "stardust",
+      "atmosphere": null,
+      "stageLights": false,
+      "wind": 0.04,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 0.85,
+      "bars": 132,
+      "kick": 0.31,
+      "pan": 0,
+      "zoom": 0.06
+    }
+  },
+  {
+    "name": "Violet Vortex",
+    "moods": [
+      "Velvet Dusk",
+      "Glacier",
+      "Golden Hour",
+      "Midnight Neon"
+    ],
+    "scene": {
+      "preset": "violet-vortex",
+      "visualizer": "violetVortex",
+      "particles": "stardust",
+      "atmosphere": null,
+      "stageLights": false,
+      "wind": -0.13,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 0.92,
+      "bars": 144,
+      "kick": 0.36,
+      "pan": 0,
+      "zoom": 0.055
+    }
+  },
+  {
+    "name": "Synthwave Highway",
+    "background": "builtin-scene://ref-synthwave-highway.webp",
+    "moods": [
+      "Midnight Neon",
+      "Glacier",
+      "Golden Hour",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "synthwave-highway",
+      "visualizer": "synthwaveHighway",
+      "particles": "stardust",
+      "atmosphere": null,
+      "stageLights": true,
+      "wind": 0.06,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 0.92,
+      "bars": 144,
+      "kick": 0.31,
+      "pan": 0,
+      "zoom": 0.036
+    }
+  },
+  {
+    "name": "Crystal Forest",
+    "background": "builtin-scene://ref-crystal-forest.webp",
+    "moods": [
+      "Glacier",
+      "Midnight Neon",
+      "Golden Hour",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "crystal-forest",
+      "visualizer": "crystalForest",
+      "particles": "stardust",
+      "atmosphere": null,
+      "stageLights": true,
+      "wind": -0.09,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 0.94,
+      "bars": 144,
+      "kick": 0.22,
+      "pan": 0,
+      "zoom": 0.04
+    }
+  },
+  {
+    "name": "Neon Monoliths",
+    "background": "builtin-scene://ref-neon-monoliths.webp",
+    "moods": [
+      "Midnight Neon",
+      "Glacier",
+      "Golden Hour",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "neon-monoliths",
+      "visualizer": "neonMonoliths",
+      "particles": null,
+      "atmosphere": null,
+      "stageLights": false,
+      "wind": 0,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 1,
+      "bars": 140,
+      "kick": 0.39,
+      "pan": 0,
+      "zoom": 0.02
+    }
+  },
+  {
+    "name": "Volcanic Resonance",
+    "background": "builtin-scene://ref-volcanic-resonance.webp",
+    "moods": [
+      "Golden Hour",
+      "Midnight Neon",
+      "Glacier",
+      "Velvet Dusk"
+    ],
+    "scene": {
+      "preset": "volcanic-resonance",
+      "visualizer": "volcanicResonance",
+      "particles": null,
+      "atmosphere": null,
+      "stageLights": true,
+      "wind": 0.1,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 0.98,
+      "bars": 138,
+      "kick": 0.47,
+      "pan": 0,
+      "zoom": 0.03
+    }
+  },
+  {
+    "name": "Celestial Islands",
+    "background": "builtin-scene://ref-celestial-islands.webp",
+    "moods": [
+      "Velvet Dusk",
+      "Midnight Neon",
+      "Glacier",
+      "Golden Hour"
+    ],
+    "scene": {
+      "preset": "celestial-islands",
+      "visualizer": "celestialIslands",
+      "particles": "champagne",
+      "atmosphere": null,
+      "stageLights": false,
+      "wind": -0.05,
+      "position": [
+        0,
+        0
+      ],
+      "scale": 1,
+      "opacity": 1,
+      "bars": 132,
+      "kick": 0.15,
+      "pan": 0,
+      "zoom": 0.025
+    }
   }
 ]

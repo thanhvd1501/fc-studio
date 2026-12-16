@@ -1,5 +1,5 @@
-// Scene pass. All timing comes from the playhead and the deterministic pulse,
-// so seeking, preview and export produce the same layers.
+// Only the independent stage light rig sweeps with the playhead. The ring
+// and its strands follow the supplied spectrum and seekable beat envelope.
 fn stage_aspect() -> f32 {
     return select(globals.aspect_ratio, params.effects.w, params.effects.w > 0.0);
 }
@@ -8,16 +8,16 @@ fn stage_coords(p: vec2<f32>) -> vec2<f32> {
     return p * vec2<f32>(stage_aspect() / globals.aspect_ratio, 1.0);
 }
 
-// Keep both independent beams and the new spectrum clear of an active photo.
-// Match center_image's 58% tile and the actual output aspect, not file metadata.
+fn tile_half_size() -> f32 {
+    return params.color.x;
+}
+
+// Match the actual photo size and output aspect, not file metadata.
 fn tile_clearance(center: vec2<f32>) -> f32 {
     let shape = params.effects.z;
     if shape == 0.0 {return 1.0;}
-    let p = abs(stage_coords(center)) / min(1.0, stage_aspect());
-    let rounding = select(0.0, 0.29 * 0.23, shape == 2.0);
-    let q = p - (0.29 - rounding);
-    let box_sd = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - rounding;
-    return smoothstep(0.0, 0.014, select(box_sd, length(p) - 0.29, shape == 3.0));
+    let p = stage_coords(center) / min(1.0, stage_aspect());
+    return smoothstep(0.0, 0.014, center_tile_distance(p, tile_half_size(), shape));
 }
 
 // Geometric antialiasing in screen pixels, including when rendering a thumbnail.
@@ -43,9 +43,9 @@ fn neon_ring(point: vec2<f32>, hud: bool) -> vec3<f32> {
     let pixel = max(fwidth(p.y), 0.0001);
     let r = length(p);
     let energy = pulse_energy();
-    let t = globals.time_ms * 0.001;
     let tile = params.effects.z;
-    let root = select(0.212, select(0.406, 0.351, tile == 3.0), tile != 0.0)
+    let inset_radius = select(tile_half_size() * 1.40, tile_half_size() + 0.061, tile == 3.0);
+    let root = clamp(inset_radius, 0.212, 0.475)
         + select(0.022, 0.010, tile != 0.0) * energy;
     let d = r - root;
     if r < 0.070 || abs(d) > 0.195 {return vec3<f32>(0.0);}
@@ -61,11 +61,9 @@ fn neon_ring(point: vec2<f32>, hud: bool) -> vec3<f32> {
     // Eight clusters, not eight identical fans. Neighbouring pins sample
     // different audio bins; varied attacks are strongest near each crest.
     let crest = max(0.0, 1.0 - 2.7 * abs(fract(bin_angle * 8.0 / PULSE_TAU + 0.5) - 0.5));
-    let accent = 0.84 + 0.15 * sin(3.0 * bin_angle - 1.4 * t)
-        + 0.11 * cos(bar * 2.38) + 0.14 * band;
     let room = select(1.0, 0.52, tile != 0.0);
-    let height = room * (0.004 + 0.018 * band
-        + crest * crest * (0.072 + 0.050 * energy + 0.027 * band) * accent);
+    let height = room * (0.003 + 0.057 * band
+        + crest * crest * (0.059 * energy + 0.073 * band));
     let axial = max(d, -1.20 * d);
     let across = abs(sector - bar) * r * PULSE_TAU / count;
     let taper = 1.0 - smoothstep(0.0, height, axial);
@@ -85,20 +83,20 @@ fn neon_ring(point: vec2<f32>, hud: bool) -> vec3<f32> {
         // Three fine orbital filaments bridge the gaps between the fans.
         for (var i = 0; i < 3; i += 1) {
             let k = f32(i);
-            let wing = pow(0.5 - 0.5 * cos(8.0 * phi + 0.13 * sin(t)), 4.0);
-            let orbit = (-0.024 + (0.031 + 0.006 * k + 0.009 * energy) * wing) * room;
+            let wing = pow(0.5 - 0.5 * cos(8.0 * phi), 4.0);
+            let orbit = (-0.024 + (0.016 + 0.006 * k + 0.027 * energy) * wing) * room;
             color += tint * (0.24 + 0.09 * k) * neon_line(d - orbit, 0.00066, pixel);
         }
     } else {
         let dots = neon_line(fract(d / 0.0056 + 0.5) - 0.5, 0.235, pixel / 0.0056);
         color += ice * pin * (0.27 + 0.73 * dots);
-        let edge = 1.0 - abs(sin(4.0 * phi + 0.08 * sin(0.9 * t)));
+        let edge = 1.0 - abs(sin(4.0 * phi));
         let star = edge * edge * (0.039 + 0.023 * energy);
         color += tint * neon_trace(d - (star - 0.026) * room, 0.00138, pixel);
         color += 0.69 * ice * neon_trace(d - (-star - 0.026) * room, 0.00107, pixel);
-        // Two counter-rotating, interrupted instrument scales.
-        let arc = smoothstep(-0.03, 0.08, cos(8.0 * phi - t * 0.68));
-        let dial = smoothstep(-0.29, -0.17, cos(4.0 * phi + t * 0.83));
+        // Opposing meters open with low and high frequency energy.
+        let arc = smoothstep(-0.03, 0.08, cos(8.0 * phi - energy));
+        let dial = smoothstep(-0.29, -0.17, cos(4.0 * phi + beat_metrics().high));
         color += tint * arc * neon_trace(d - 0.045 * room, 0.00142, pixel);
         color += ice * dial * neon_trace(inner, 0.00112, pixel);
         color += 0.36 * tint * neon_line(abs(inner + 0.006) - 0.0022, 0.00066, pixel);
@@ -107,8 +105,7 @@ fn neon_ring(point: vec2<f32>, hud: bool) -> vec3<f32> {
 }
 
 // Two sparse bundles: one along the lower horizon and one behind the outer
-// edges of the HUD. Staggered phases keep the strands weaving instead of
-// translating a single sine curve up and down.
+// edges of the HUD. The upper and lower strands read opposing frequency axes.
 fn prism_ribbons(point: vec2<f32>) -> vec3<f32> {
     let p = stage_coords(point);
     let x = p.x / stage_aspect();
@@ -116,15 +113,14 @@ fn prism_ribbons(point: vec2<f32>) -> vec3<f32> {
     let top = p.y < 0.0;
     let y = p.y - select(0.324, -0.155, top);
     if abs(y) > 0.135 {return vec3<f32>(0.0);}
-    let t = globals.time_ms * 0.001;
     let energy = pulse_energy();
-    let freq = pulse_band(0.5 + 0.44 * sin(t * 0.36));
-    let phase = 31.0 * x + t * select(-1.48, 1.04, top);
-    let envelope = (0.027 + 0.045 * energy + 0.022 * freq) * (0.79 + 0.21 * sin(x * 18.0 - t));
+    let freq = spectral_curve(0.5 + select(x, -x, top));
+    let phase = 31.0 * x + 0.62 * select(beat_metrics().mid, beat_metrics().high, top);
+    let envelope = 0.022 * energy + 0.069 * freq;
     var strength = 0.0;
     for (var strand = 0; strand < 8; strand += 1) {
         let k = f32(strand) / 7.0;
-        let wave = sin(phase + 2.63 * k) + 0.38 * sin(phase * 1.54 - 1.72 * k + 0.91 * t);
+        let wave = sin(phase + 2.63 * k) + 0.38 * sin(phase * 1.54 - 1.72 * k);
         let distance = y - envelope * wave - (k - 0.5) * 0.018;
         strength += (0.21 + 0.40 * k * k) * neon_trace(distance, 0.00047 + 0.00043 * k, pixel);
     }

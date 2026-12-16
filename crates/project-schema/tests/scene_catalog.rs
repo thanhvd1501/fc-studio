@@ -9,6 +9,7 @@ use std::{
 #[serde(deny_unknown_fields)]
 struct Master {
     name: String,
+    background: Option<String>,
     moods: Vec<String>,
     scene: SceneFx,
 }
@@ -59,6 +60,21 @@ fn every_catalog_entry_round_trips_in_a_project() -> Result<(), Box<dyn Error>> 
         ("orbit-pulse-ring", Visualizer::OrbitPulseRing),
         ("neon-crown", Visualizer::NeonCrown),
         ("prism-hud", Visualizer::PrismHud),
+        ("frost-lotus", Visualizer::FrostLotus),
+        ("skyline-fm", Visualizer::SkylineFm),
+        ("dune-echo", Visualizer::DuneEcho),
+        ("eclipse-transit", Visualizer::EclipseTransit),
+        ("jade-cascade", Visualizer::JadeCascade),
+        ("tidal-helix", Visualizer::TidalHelix),
+        ("voltage-gate", Visualizer::VoltageGate),
+        ("stereo-drift", Visualizer::StereoDrift),
+        ("polar-compass", Visualizer::PolarCompass),
+        ("violet-vortex", Visualizer::VioletVortex),
+        ("synthwave-highway", Visualizer::SynthwaveHighway),
+        ("crystal-forest", Visualizer::CrystalForest),
+        ("neon-monoliths", Visualizer::NeonMonoliths),
+        ("volcanic-resonance", Visualizer::VolcanicResonance),
+        ("celestial-islands", Visualizer::CelestialIslands),
     ]);
     let mut confirmed = 0;
     let required_moods = HashSet::from(["Golden Hour", "Glacier", "Velvet Dusk", "Midnight Neon"]);
@@ -73,13 +89,38 @@ fn every_catalog_entry_round_trips_in_a_project() -> Result<(), Box<dyn Error>> 
                 required_moods
             );
             assert!(m.scene.kick > 0.0);
+            assert!(m.scene.visualizer.uses_pulse());
+            assert!((128..=144).contains(&m.scene.bars));
             confirmed += 1;
         }
         assert_eq!(
             m.scene.stage_lights,
-            matches!(m.scene.visualizer, Visualizer::NeonCrown | Visualizer::PrismHud),
+            matches!(
+                m.scene.visualizer,
+                Visualizer::NeonCrown
+                    | Visualizer::PrismHud
+                    | Visualizer::VoltageGate
+                    | Visualizer::StereoDrift
+                    | Visualizer::SynthwaveHighway
+                    | Visualizer::CrystalForest
+                    | Visualizer::VolcanicResonance
+            ),
             "only the new stage presets opt into lights by default"
         );
+        let matched = matches!(
+            m.scene.visualizer,
+            Visualizer::SynthwaveHighway | Visualizer::CrystalForest | Visualizer::NeonMonoliths
+                | Visualizer::VolcanicResonance | Visualizer::CelestialIslands
+        );
+        assert_eq!(m.background.is_some(), matched);
+        if let Some(ref uri) = m.background {
+            let file = format!("ref-{}.webp", m.scene.preset);
+            assert_eq!(uri, &format!("builtin-scene://{file}"));
+            assert!(include_str!("../../../assets/backgrounds/gallery.txt").lines().any(|s| s == file));
+        }
+        project.quick_metadata.background_media = m.background;
+        project.quick_metadata.background_cover = matched;
+        project.quick_metadata.preset_background = matched;
         project.scene_fx = Some(m.scene);
         for name in m.moods {
             project.mood_palette = moods

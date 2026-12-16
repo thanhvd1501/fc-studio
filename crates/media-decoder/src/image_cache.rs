@@ -60,13 +60,16 @@ pub enum ImageSource {
 }
 
 pub const BUILTIN_SCENE_IMAGE_PREFIX: &str = "builtin-scene://";
+// Share the exact, ordered allowlist with the desktop gallery. Never join
+// arbitrary filenames from a project onto the application resource directory.
+const SCENE_GALLERY: &str = include_str!("../../../assets/backgrounds/gallery.txt");
 
 impl ImageSource {
     /// Turn a project scene image identifier into the same image source for
     /// native preview and video export. Do not persist the resolved file path.
     pub fn scene(path: &str) -> Result<Self, AppError> {
         if let Some(name) = path.strip_prefix(BUILTIN_SCENE_IMAGE_PREFIX) {
-            if !matches!(name, "aurora-lake.webp" | "neon-ridges.webp" | "velvet-orbit.webp") {
+            if name.is_empty() || !SCENE_GALLERY.lines().any(|file| file == name) {
                 return Err(AppError::validation("Unknown built-in scene image"));
             }
             let relative = Path::new("assets/backgrounds").join(name);
@@ -886,6 +889,28 @@ mod tests {
             thread::sleep(Duration::from_millis(2));
         }
         panic!("image decode did not complete");
+    }
+
+    #[test]
+    fn built_in_gallery_resolves_only_listed_and_decodable_images() -> Result<(), AppError> {
+        let mut seen = std::collections::HashSet::new();
+        for name in SCENE_GALLERY.lines() {
+            assert!(seen.insert(name), "duplicate gallery entry: {name}");
+            assert!(name.ends_with(".webp") && !name.contains(['/', '\\']));
+            let source = ImageSource::scene(&format!("{BUILTIN_SCENE_IMAGE_PREFIX}{name}"))?;
+            let image = decode_source(
+                &source,
+                &ImageCacheConfig::default(),
+                &AtomicBool::new(false),
+                &Arc::new(AtomicU64::new(0)),
+            )?;
+            assert!(image.width() > image.height() && image.height() > 0);
+        }
+        assert!(seen.len() >= 13);
+        for name in ["", "../aurora-lake.webp", "not-listed.webp"] {
+            assert!(ImageSource::scene(&format!("{BUILTIN_SCENE_IMAGE_PREFIX}{name}")).is_err());
+        }
+        Ok(())
     }
 
     #[test]

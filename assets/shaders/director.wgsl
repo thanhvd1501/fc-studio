@@ -6,9 +6,11 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     // Cubic Bezier with control values [0, 0, 1, 1].
     let u = params.transform.x;
     let eased = u * u * (3.0 - 2.0 * u);
-    let t = globals.time_ms * 0.001;
-    let kick = clamp(beat_metrics().onset + beat_metrics().bass * 0.25, 0.0, 1.0) * params.transform.w;
-    let shake = vec2<f32>(sin(81.0*t), cos(67.0*t)) * 0.018 * kick;
+    // Let real attacks displace the camera briefly. A held bass note should
+    // not keep shaking the spectrum after its leading edge has passed.
+    let beat = beat_metrics();
+    let kick = clamp(params.effects.y, 0.0, 1.0) * params.transform.w;
+    let shake = vec2<f32>(beat.high - beat.bass, -0.45 - 0.45 * beat.sub_bass) * 0.018 * kick;
     let uv = (in.uv - 0.5) / (1.0 + 0.45 * eased * params.transform.z)
         + 0.5 + shake + vec2<f32>(0.19, -0.07)*eased*params.transform.y;
     let n = vec2<f32>(cos(params.options.z), sin(params.options.z));

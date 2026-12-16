@@ -51,7 +51,7 @@ fn beat_metrics() -> BeatMetrics {
 
 // Spectrum energy in [0,1] for a normalized position along the band axis.
 fn spectrum_at(normalized: f32) -> f32 {
-    let scaled = clamp(normalized, 0.0, 0.999999) * f32(SPECTRUM_BAND_COUNT);
+    let scaled = clamp(normalized, 0.0, 1.0) * f32(SPECTRUM_BAND_COUNT - 1u);
     let index = u32(scaled);
     let fraction = scaled - f32(index);
     let low = spectrum[index];
@@ -70,6 +70,15 @@ struct DrawParams {
 @group(1) @binding(2) var auxiliary: texture_2d<f32>;
 @group(1) @binding(3) var backdrop: texture_2d<f32>;
 @group(1) @binding(4) var linear_sampler: sampler;
+
+// Same signed distance for the photo crop and any scene lights that avoid it.
+fn center_tile_distance(p: vec2<f32>, half_size: f32, shape: f32) -> f32 {
+    let radius = select(0.0, half_size * 0.23, shape == 2.0);
+    let q = abs(p) - (half_size - radius);
+    let box_sd = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+    return select(box_sd, length(p) - half_size, shape == 3.0);
+}
+
 // Limited-range BT.709 YUV code values to linear-light RGB.
 fn nv12_to_linear(y_code: f32, uv_code: vec2<f32>) -> vec3<f32> {
     let y = (y_code * 255.0 - 16.0) / 219.0;

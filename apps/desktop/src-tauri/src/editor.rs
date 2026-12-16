@@ -47,6 +47,27 @@ impl IpcResponse for EditorPacket {
     }
 }
 impl Session {
+    pub fn preview_plan(&self) -> Result<render_engine::graph::FramePlan, AppError> {
+        let project = &self.project;
+        let fps = project
+            .compositions
+            .iter()
+            .find(|c| c.id == project.main_composition_id)
+            .map_or(60.0, |c| c.frame_rate) as f64;
+        // Use the PCM cursor, not the rounded UI milliseconds: at 60 fps,
+        // sample 800 is frame 1, but truncating to 16 ms would draw frame 0.
+        let frame = self.audio.as_ref().map_or_else(
+            || self.position as f64 * fps / 1000.0,
+            |clock| clock.current_frame() as f64 * fps / audio_engine::SAMPLE_RATE as f64,
+        ) as u32;
+        let analysis = if project.audio_settings.eq_enabled {
+            self.filtered_analysis.as_ref().or(self.analysis.as_ref())
+        } else {
+            self.analysis.as_ref()
+        };
+        render_engine::graph::plan_frame(project, frame, analysis)
+    }
+
     pub fn frame(&mut self, fps: f32) {
         let now = Instant::now();
         let duration = self
@@ -78,7 +99,7 @@ impl Session {
             let start = self.position as usize * 48 * 2;
             let end = (start + 1600).min(self.samples.len());
             let mut vu = [0f32; 2];
-            if self.playing && start < end {
+            if self.playing && self.project.audio_settings.enabled && start < end {
                 for pair in self.samples[start..end].chunks_exact(2) {
                     vu[0] = vu[0].max(pair[0].abs());
                     vu[1] = vu[1].max(pair[1].abs());
@@ -258,6 +279,53 @@ pub async fn editor_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spectrum_follows_the_sample_clock_across_pause_seek_and_replay() {
+        let state = EditorState::default();
+        let mut s = state.0.lock().unwrap();
+        s.project.compositions[0].frame_rate = 60.0;
+        let pcm = audio_engine::AudioBuffer::new(
+            (0..48_000)
+                .flat_map(|i| {
+                    let hz = if i < 12_000 { 100.0 } else { 4_500.0 };
+                    let v = 0.45 * (i as f32 * std::f32::consts::TAU * hz / 48_000.0).sin();
+                    [v, -v]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let clock = std::sync::Arc::new(audio_engine::MasterClock::from_duration_frames(48_000));
+        s.audio = Some(clock.clone());
+        s.analysis = Some(audio_engine::AudioFrameTable::compute(&pcm).unwrap());
+        clock.play();
+        clock.seek_frame(800);
+        s.frame(60.0);
+        assert_eq!(s.preview_plan().unwrap().frame_index, 1);
+        clock.seek_frame(8_000);
+        clock.pause();
+        s.frame(60.0);
+        let low = s.preview_plan().unwrap();
+        assert_eq!(low.frame_index, 10);
+        assert!(low.globals.beat.bass > 0.5);
+        s.frame(30.0);
+        assert_eq!(s.preview_plan().unwrap(), low);
+        clock.seek_ms(675);
+        let high = s.preview_plan().unwrap();
+        assert!(high.globals.beat.high > 0.5);
+        assert_eq!(
+            high,
+            render_engine::graph::plan_frame(&s.project, 40, s.analysis.as_ref()).unwrap()
+        );
+        clock.seek_frame(0);
+        clock.play();
+        clock.seek_frame(8_000);
+        assert_eq!(s.preview_plan().unwrap(), low);
+        s.project.audio_settings.enabled = false;
+        let muted = s.preview_plan().unwrap();
+        assert_eq!(muted.globals.beat.rms, 0.0);
+        assert!(muted.globals.spectrum.iter().all(|v| *v == 0.0));
+    }
+
     #[test]
     fn forty_layers_scrub_and_trim_remain_valid() {
         let mut p = Project::default();

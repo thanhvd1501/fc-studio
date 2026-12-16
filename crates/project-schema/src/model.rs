@@ -146,8 +146,13 @@ impl Project {
     /// Validates invariants that are shared by the editor, renderer and exporter.
     pub fn validate(&self) -> Result<(), AppError> {
         self.lyric_document.validate()?;
-        if self.quick_metadata.center_image.as_ref().is_some_and(|image| image.source.trim().is_empty()) {
-            return Err(AppError::validation("center image requires a source"));
+        if let Some(image) = &self.quick_metadata.center_image {
+            if image.source.trim().is_empty() {
+                return Err(AppError::validation("center image requires a source"));
+            }
+            if !(10..=100).contains(&image.size_percent) {
+                return Err(AppError::validation("center image size must be 10–100%"));
+            }
         }
         if self.layer_shader.as_ref().is_some_and(|s| s.len() > 65536) {
             return Err(AppError::validation("Shader exceeds 64 KiB"));
@@ -478,6 +483,10 @@ pub struct QuickMetadata {
     // Legacy image backgrounds used stretch; new explicit selections can use cover.
     #[serde(default)]
     pub background_cover: bool,
+    /// Only backgrounds supplied by a master follow subsequent preset changes.
+    /// An explicit photo/video choice always takes priority, even after a reload.
+    #[serde(default)]
+    pub preset_background: bool,
     #[serde(default)]
     pub center_image: Option<CenterImage>,
     pub logo: Option<String>,
@@ -491,6 +500,7 @@ impl Default for QuickMetadata {
             title_layout: TitleLayout::Center,
             background_media: None,
             background_cover: false,
+            preset_background: false,
             center_image: None,
             logo: None,
         }
@@ -502,6 +512,13 @@ impl Default for QuickMetadata {
 pub struct CenterImage {
     pub source: String,
     pub shape: CenterImageShape,
+    /// Side length (or diameter) as a percentage of the shorter frame side.
+    #[serde(default = "default_center_size")]
+    pub size_percent: u8,
+}
+
+fn default_center_size() -> u8 {
+    58 // Original fixed tile size for existing projects.
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

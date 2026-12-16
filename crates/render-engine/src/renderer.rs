@@ -364,6 +364,8 @@ impl RenderGraph {
         params[0][3] = if plan.background_cover { 1.0 } else { 0.0 };
         if let (Some(image), Some(settings)) = (inputs.center_image, &plan.center_image) {
             textures[2] = image.clone();
+            // Both passes use the same half-edge/radius in shorter-side units.
+            params[3][2] = f32::from(settings.size_percent) / 200.0;
             params[3][0] = match settings.shape {
                 project_schema::CenterImageShape::Square => 1.0,
                 project_schema::CenterImageShape::RoundedSquare => 2.0,
@@ -399,12 +401,27 @@ impl RenderGraph {
                             project_schema::Visualizer::OrbitPulseRing => 9.,
                             project_schema::Visualizer::NeonCrown => 10.,
                             project_schema::Visualizer::PrismHud => 11.,
+                            project_schema::Visualizer::FrostLotus => 12.,
+                            project_schema::Visualizer::SkylineFm => 13.,
+                            project_schema::Visualizer::DuneEcho => 14.,
+                            project_schema::Visualizer::EclipseTransit => 15.,
+                            project_schema::Visualizer::JadeCascade => 16.,
+                            project_schema::Visualizer::TidalHelix => 17.,
+                            project_schema::Visualizer::VoltageGate => 18.,
+                            project_schema::Visualizer::StereoDrift => 19.,
+                            project_schema::Visualizer::PolarCompass => 20.,
+                            project_schema::Visualizer::VioletVortex => 21.,
+                            project_schema::Visualizer::SynthwaveHighway => 22.,
+                            project_schema::Visualizer::CrystalForest => 23.,
+                            project_schema::Visualizer::NeonMonoliths => 24.,
+                            project_schema::Visualizer::VolcanicResonance => 25.,
+                            project_schema::Visualizer::CelestialIslands => 26.,
                         },
                         fx.bars as f32,
                         fx.atmosphere.map_or(0., |a| a as u32 as f32 + 1.),
                         if fx.stage_lights { 1. } else { 0. },
                     ],
-                    [0.; 4],
+                    [params[3][2], 0., 0., 0.],
                     [fx.position[0], fx.position[1], fx.scale, fx.opacity],
                     // Actual tile shape from the background pass (0 if not loaded).
                     [plan.scene_pulse, fx.kick, params[3][0], target_aspect],
@@ -436,7 +453,7 @@ impl RenderGraph {
                     plan.transition,
                     [0.; 4],
                     camera,
-                    [plan.transition_intensity, 0., 0., 0.],
+                    [plan.transition_intensity, plan.scene_pulse, 0., 0.],
                 ],
                 load: LoadOp::Clear(Color::BLACK),
             });

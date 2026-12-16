@@ -351,6 +351,27 @@ fn vietnamese_text_4k_preview_export_and_seek() -> TestResult {
     Ok(())
 }
 
+const RHYTHM_VISUALIZERS: [project_schema::Visualizer; 15] = {
+    use project_schema::Visualizer::*;
+    [
+        FrostLotus,
+        SkylineFm,
+        DuneEcho,
+        EclipseTransit,
+        JadeCascade,
+        TidalHelix,
+        VoltageGate,
+        StereoDrift,
+        PolarCompass,
+        VioletVortex,
+        SynthwaveHighway,
+        CrystalForest,
+        NeonMonoliths,
+        VolcanicResonance,
+        CelestialIslands,
+    ]
+};
+
 fn pulse_project(visualizer: project_schema::Visualizer) -> Project {
     let mut project = Project::default();
     project.quick_metadata.song_title.clear();
@@ -416,7 +437,29 @@ fn ecg_envelope_has_quick_attack_and_smooth_seek_independent_release() -> TestRe
     Ok(())
 }
 
-// Measure the four R deflections from real rendered pixels at phase zero.
+// Two chords in different registers, measured by the same FFT as the app.
+// Strip the scalar meters so only the spectrum can change the output.
+fn register_change() -> Result<audio_engine::AudioFrameTable, Box<dyn Error>> {
+    let mut stereo = Vec::new();
+    for i in 0..72_000 {
+        let phase = std::f32::consts::TAU * i as f32 / 48_000.0;
+        let frequencies = if i < 32_000 { [94., 186., 381.] } else { [1210., 3600., 6680.] };
+        let value = frequencies.iter().map(|hz| (phase * hz).sin() * 0.23).sum::<f32>();
+        stereo.extend([value, value]);
+    }
+    let mut table = audio_engine::AudioFrameTable::compute(&audio_engine::AudioBuffer::new(stereo)?)?;
+    for frame in &mut table.frames {
+        frame.bass = 0.0;
+        frame.sub_bass = 0.0;
+        frame.mid = 0.0;
+        frame.high = 0.0;
+        frame.rms = 0.0;
+        frame.beat_onset = 0.0;
+    }
+    Ok(table)
+}
+
+// Measure the four R deflections from real rendered pixels.
 fn ecg_peak_heights(
     pixels: &[u8],
     background: &[u8],
@@ -509,7 +552,27 @@ fn pulse_visualizers_render_distinct_audio_reactive_frames_on_gpu() -> TestResul
         pixels()
     };
     let mut samples = Vec::new();
-    for style in [EcgRing, EcgLine, RadialSpikes, DualMirrorWave, OrbitPulseRing, NeonCrown, PrismHud] {
+    let mut only_spectrum = pulse_audio();
+    let hit_frame = &mut only_spectrum.frames[12];
+    hit_frame.bass = 0.0;
+    hit_frame.sub_bass = 0.0;
+    hit_frame.beat_onset = 0.0;
+    let held = hit_frame.bands.clone();
+    for frame in &mut only_spectrum.frames[13..] {
+        frame.bands.clone_from(&held);
+    }
+    let mut accents = only_spectrum.clone();
+    for (i, band) in accents.frames[12].bands.iter_mut().enumerate() {
+        *band = [1.0, 0.21, 0.78, 0.31][i / 64];
+    }
+    let mut reversed = accents.clone();
+    reversed.frames[12].bands.reverse();
+    let chords = register_change()?;
+    let existing = [
+        EcgRing, EcgLine, RadialSpikes, DualMirrorWave, OrbitPulseRing, NeonCrown, PrismHud,
+        RadialBars, SilkOscilloscope, DotMatrix3d, LiquidWave, VinylVu,
+    ];
+    for style in existing.into_iter().chain(RHYTHM_VISUALIZERS) {
         let p = pulse_project(style);
         let quiet = render(&p, 12, None)?;
         let hit = render(&p, 12, Some(&audio))?;
@@ -523,29 +586,69 @@ fn pulse_visualizers_render_distinct_audio_reactive_frames_on_gpu() -> TestResul
         let background = render(&hidden, 12, Some(&audio))?;
         assert_eq!(invisible, background, "{style:?} ignored opacity");
         if matches!(style, EcgLine | EcgRing) {
-            let neutral = render(&p, 0, None)?;
-            let clear = render(&hidden, 0, None)?;
-            let peaks = ecg_peak_heights(&neutral, &clear, width, height, style == EcgRing);
-            eprintln!("{style:?} neutral peak heights in pixels: {peaks:?}");
-            assert!(peaks.iter().all(|&h| h > 2.0), "{style:?} missing a crest");
-            assert!(peaks[0] > peaks[1] + 4.0, "{style:?} lost its tall-short contrast: {peaks:?}");
-            assert!(peaks[2] > peaks[3] + 2.0, "{style:?} lost its middle-soft contrast: {peaks:?}");
+            let mut measure = |signal| -> Result<[f32; 4], Box<dyn Error>> {
+                let image = render(&p, 12, signal)?;
+                let clear = render(&hidden, 12, signal)?;
+                Ok(ecg_peak_heights(&image, &clear, width, height, style == EcgRing))
+            };
+            let neutral = measure(None)?;
+            let peaks = measure(Some(&accents))?;
+            let swapped = measure(Some(&reversed))?;
+            eprintln!("{style:?} peak heights: silent {neutral:?}, active {peaks:?}, swapped {swapped:?}");
+            assert!(neutral.iter().all(|&h| h < 3.0), "{style:?} pulsed in silence");
+            assert!(
+                peaks.iter().chain(&swapped).all(|&h| h < height as f32 * 0.30),
+                "{style:?} drew a streak past the end of a spike"
+            );
+            assert!(peaks[0] > peaks[1] + 4.0, "{style:?} missing low-band contrast: {peaks:?}");
+            assert!(swapped[1] > swapped[0] + 2.0, "{style:?} repeated its peak pattern: {swapped:?}");
         }
         assert!(hit.chunks_exact(4).zip(background.chunks_exact(4)).filter(|(a,b)| a != b).count() > 100);
-        if matches!(style, EcgLine | NeonCrown | PrismHud) {
-            for tweak in 0..6 {
-                let mut changed = p.clone();
-                let fx = changed.scene_fx.as_mut().unwrap();
-                match tweak {
-                    0 => fx.position = [0.12, 0.10],
-                    1 => fx.scale = 0.74,
-                    2 => fx.kick = 0.0,
-                    3 => fx.pan = 0.55,
-                    4 => fx.zoom = 0.60,
-                    _ => fx.bars = 128,
-                }
-                assert_ne!(render(&changed, 12, Some(&audio))?, hit, "{style:?} setting {tweak} had no effect");
+        {
+            // Isolate visualizer motion: neither camera shake nor the audio-
+            // driven background gradient can account for these differences.
+            let mut isolated = p.clone();
+            isolated.scene_fx.as_mut().unwrap().kick = 0.0;
+            isolated.mood_palette.secondary = isolated.mood_palette.background.clone();
+            let silent = render(&isolated, 12, None)?;
+            let frequencies = render(&isolated, 12, Some(&only_spectrum))?;
+            assert!(silent != frequencies, "{style:?} ignored changes in frequency");
+            assert!(silent == render(&isolated, 65, None)?, "{style:?} animated in silence");
+            assert!(
+                frequencies == render(&isolated, 65, Some(&only_spectrum))?,
+                "{style:?} cycled despite a held spectrum"
+            );
+            let low = render(&isolated, 16, Some(&chords))?;
+            let high = render(&isolated, 55, Some(&chords))?;
+            let changed = low
+                .chunks_exact(4)
+                .zip(high.chunks_exact(4))
+                .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(l, h)| l.abs_diff(*h) > 8))
+                .count();
+            assert!(changed > 40, "{style:?}: switching registers only changed {changed} pixels");
+            assert_ne!(
+                render(&isolated, 18, Some(&audio))?,
+                render(&isolated, 18, None)?,
+                "{style:?} has no beat release"
+            );
+            assert_eq!(
+                render(&isolated, 42, Some(&audio))?,
+                render(&isolated, 42, None)?,
+                "{style:?} never settles"
+            );
+        }
+        for tweak in 0..6 {
+            let mut changed = p.clone();
+            let fx = changed.scene_fx.as_mut().unwrap();
+            match tweak {
+                0 => fx.position = [0.12, 0.10],
+                1 => fx.scale = 0.74,
+                2 => fx.kick = 0.0,
+                3 => fx.pan = 0.55,
+                4 => fx.zoom = 0.60,
+                _ => fx.bars = 128,
             }
+            assert!(render(&changed, 12, Some(&audio))? != hit, "{style:?} setting {tweak} had no effect");
         }
         assert_eq!(render(&p, 12, Some(&audio))?, hit, "{style:?} changed on a seek");
         samples.push(hit);
@@ -567,7 +670,7 @@ fn pulse_visualizers_render_distinct_audio_reactive_frames_on_gpu() -> TestResul
     assert_eq!(lit, render(&stage, 12, Some(&audio))?, "beams drifted after seek");
     let middle = ((height / 2 * width + width / 2) * 4) as usize;
     assert_eq!(&on[middle..middle+4], &off[middle..middle+4], "light crossed the title");
-    for style in [NeonCrown, PrismHud] {
+    for style in [NeonCrown, PrismHud].into_iter().chain(RHYTHM_VISUALIZERS) {
         let mut p = pulse_project(style);
         p.scene_fx.as_mut().unwrap().stage_lights = true;
         let plan = plan_frame(&p, 12, Some(&audio))?;
@@ -677,6 +780,7 @@ fn independent_scene_images_crop_masks_and_render_on_gpu() -> TestResult {
     project.quick_metadata.center_image = Some(CenterImage {
         source: "test.webp".into(),
         shape: CenterImageShape::Square,
+        size_percent: 58,
     });
     let square = render(&project)?;
     assert_eq!(dominant(&square, 128, 72), 2, "the independent tile displays over the main background");
@@ -694,14 +798,23 @@ fn independent_scene_images_crop_masks_and_render_on_gpu() -> TestResult {
     assert_eq!(dominant(&circle, 162, 104), 1, "circle excludes square corners at equal width");
     assert_eq!(dominant(&circle, 128, 72), 2);
 
+    project.quick_metadata.center_image.as_mut().unwrap().size_percent = 20;
+    let small = render(&project)?;
+    assert_eq!(dominant(&small, 128, 72), 2, "shrunk tile remains centered");
+    assert_eq!(dominant(&small, 150, 72), 1, "newly exposed background");
+    project.quick_metadata.center_image.as_mut().unwrap().size_percent = 86;
+    let large = render(&project)?;
+    assert_eq!(dominant(&large, 180, 72), 2, "enlarged tile");
+    assert_eq!(dominant(&large, 200, 72), 1, "background still visible");
+
     for style in [project_schema::Visualizer::NeonCrown, project_schema::Visualizer::PrismHud] {
         project.scene_fx = pulse_project(style).scene_fx;
         project.scene_fx.as_mut().unwrap().stage_lights = true;
         let neon = render(&project)?;
-        assert_ne!(neon, circle);
-        for y in 72..=110 {
+        assert_ne!(neon, large);
+        for y in 72..=131 {
             let offset = ((y * width + 128) * 4) as usize;
-            assert_eq!(&neon[offset..offset+4], &circle[offset..offset+4], "{style:?} obscures tile");
+            assert_eq!(&neon[offset..offset+4], &large[offset..offset+4], "{style:?} obscures tile");
         }
     }
     project.scene_fx = None;

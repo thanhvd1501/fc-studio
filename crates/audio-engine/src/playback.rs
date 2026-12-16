@@ -33,6 +33,7 @@ fn output_error(error: impl ToString) -> AppError {
 pub struct PlaybackEngine {
     stream: cpal::Stream,
     stop: Arc<AtomicBool>,
+    enabled: Arc<AtomicBool>,
     eq_enabled: Arc<AtomicBool>,
     pending_eq: Arc<Mutex<Option<EqChain>>>,
     rate: u32,
@@ -67,6 +68,8 @@ impl PlaybackEngine {
         let failed = stream_error.clone();
         let err = move |_| failed.store(true, Ordering::Release);
         let transport = clock.clone();
+        let enabled = Arc::new(AtomicBool::new(true));
+        let callback_enabled = enabled.clone();
         let eq_enabled = Arc::new(AtomicBool::new(false));
         let callback_eq = eq_enabled.clone();
         macro_rules! stream {
@@ -74,7 +77,14 @@ impl PlaybackEngine {
                 device.build_output_stream(
                     &config,
                     move |out: &mut [$sample], _| {
-                        render(out, channels, &mut consumer, &transport, &callback_eq)
+                        render(
+                            out,
+                            channels,
+                            &mut consumer,
+                            &transport,
+                            &callback_eq,
+                            callback_enabled.load(Ordering::Acquire),
+                        )
                     },
                     err,
                     None,
@@ -164,6 +174,7 @@ impl PlaybackEngine {
             stream_error,
             rate,
             pending_eq,
+            enabled,
             eq_enabled,
             worker: Some(worker),
         })
@@ -175,6 +186,7 @@ impl PlaybackEngine {
         chain.set_enabled(true);
         *self.pending_eq.lock().unwrap_or_else(|e| e.into_inner()) = Some(chain);
         self.set_eq_enabled(settings.eq_enabled);
+        self.enabled.store(settings.enabled, Ordering::Release);
         Ok(())
     }
     pub fn set_eq_enabled(&self, enabled: bool) {
@@ -222,6 +234,7 @@ fn render<T: cpal::Sample + cpal::FromSample<f32>>(
     queue: &mut impl Consumer<Item = OutputFrame>,
     clock: &MasterClock,
     eq_enabled: &AtomicBool,
+    enabled: bool,
 ) {
     for dest in out.chunks_mut(channels) {
         let mut stereo = [0.0; 2];
@@ -232,7 +245,11 @@ fn render<T: cpal::Sample + cpal::FromSample<f32>>(
                 continue;
             }
             if playing && clock.commit_frame(generation, frame.next) {
-                stereo = if eq_enabled.load(Ordering::Acquire) {
+                // Mute the output, not the transport. Consuming muted samples
+                // keeps preview, automation and the next audible frame in sync.
+                stereo = if !enabled {
+                    [0.0; 2]
+                } else if eq_enabled.load(Ordering::Acquire) {
                     frame.stereo
                 } else {
                     frame.dry
@@ -268,12 +285,12 @@ mod tests {
         })
         .ok()
         .unwrap();
-        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true));
+        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true), true);
         assert_eq!(out, [0; 2]);
         assert_eq!(rx.occupied_len(), 1);
         clock.seek_frame(1);
         clock.play();
-        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true));
+        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true), true);
         assert_eq!(out, [0; 2]);
         assert_eq!(clock.current_frame(), 1);
         tx.try_push(OutputFrame {
@@ -284,9 +301,33 @@ mod tests {
         })
         .ok()
         .unwrap();
-        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true));
+        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true), true);
         assert_eq!(out, [16384, -16384]);
         assert_eq!(clock.current_frame(), 2);
         assert!(!clock.is_playing());
+    }
+
+    #[test]
+    fn mute_advances_without_leaking_dry_or_filtered_audio() {
+        let clock = MasterClock::from_duration_frames(2);
+        let (mut tx, mut rx) = HeapRb::new(2).split();
+        for next in 1..=2 {
+            assert!(tx
+                .try_push(OutputFrame {
+                    generation: 0,
+                    next,
+                    dry: [0.8; 2],
+                    stereo: [0.5; 2],
+                })
+                .is_ok());
+        }
+        let mut out = [1.0_f32; 2];
+        clock.play();
+        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true), false);
+        assert_eq!(out, [0.0; 2]);
+        assert_eq!(clock.current_frame(), 1);
+        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(false), true);
+        assert_eq!(out, [0.8; 2]);
+        assert_eq!(clock.current_frame(), 2);
     }
 }

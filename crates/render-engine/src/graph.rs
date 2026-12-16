@@ -115,6 +115,7 @@ pub fn plan_frame(
         return Err(AppError::validation("invalid composition frame rate"));
     }
     let ms = index as f64 * 1000.0 / fps as f64;
+    let audio = audio.filter(|_| project.audio_settings.enabled);
     let audio_frame = audio.and_then(|table| {
         table.frame((index as f64 * table.fps as f64 / fps as f64).floor() as usize)
     });

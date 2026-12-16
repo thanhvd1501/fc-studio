@@ -1,18 +1,74 @@
-import {useEditor} from './stores/editor'
+import {useEffect, useRef} from 'react'
+import {create} from 'zustand'
+import files from '../../../assets/backgrounds/gallery.txt?raw'
+import {publish, useEditor} from './stores/editor'
 
 const PREFIX = 'builtin-scene://'
 const previews = import.meta.glob<string>('../../../assets/backgrounds/*.webp', {
   eager: true, query: '?url', import: 'default',
 })
-const gallery = [
-  ['aurora-lake.webp', 'Aurora Lake'],
-  ['neon-ridges.webp', 'Neon Ridges'],
-  ['velvet-orbit.webp', 'Velvet Orbit'],
-].map(([file, name]) => ({
+const gallery = files.trim().split(/\r?\n/).map(file => ({
   id: PREFIX + file,
-  name: name!,
+  name: file.replace(/^ref-/, '').replace(/\.webp$/, '').replaceAll('-', ' ').replace(/\b[a-z]/g, c=>c.toUpperCase()),
   thumbnail: previews[`../../../assets/backgrounds/${file}`],
 }))
+
+export const DEFAULT_CENTER_SIZE = 58
+// Drag previews never enter the undo journal until the gesture ends.
+const useSizePreview = create<{value: number|null}>(()=>({value:null}))
+
+export function CenterImageSize() {
+  const center = useEditor(s=>s.project?.quickMetadata.centerImage)
+  const size = center?.sizePercent ?? DEFAULT_CENTER_SIZE
+  const display = useSizePreview(s=>s.value) ?? size
+  const dragging = useRef(false)
+
+  function commit(value:number) {
+    if (!center || size === value) return
+    useEditor.getState().edit(p=>{
+      if (p.quickMetadata.centerImage) p.quickMetadata.centerImage.sizePercent = value
+    })
+  }
+  function resize(value:number) {
+    if (!dragging.current) return commit(value) // keyboard
+    useSizePreview.setState({value})
+    const p = useEditor.getState().project
+    if (p?.quickMetadata.centerImage) {
+      const meta = p.quickMetadata
+      publish({...p, quickMetadata:{...meta, centerImage:{...p.quickMetadata.centerImage, sizePercent:value}}})
+    }
+  }
+  function cancel() {
+    if (!dragging.current) return
+    dragging.current = false
+    useSizePreview.setState({value:null})
+    const p = useEditor.getState().project
+    if (p) publish(p)
+  }
+  useEffect(()=>cancel, [])
+
+  return <div className="scene-image-size">
+    <label htmlFor="center-size">Kích thước ảnh giữa</label>
+    <output htmlFor="center-size">{display}%</output>
+    <input id="center-size" type="range" min={10} max={100} step={1} value={display}
+      aria-valuetext={`${display}% cạnh ngắn`} disabled={!center}
+      onPointerDown={e=>{
+        if (!e.isPrimary || e.button!==0) return
+        e.currentTarget.setPointerCapture(e.pointerId)
+        dragging.current = true
+      }}
+      onChange={e=>resize(e.currentTarget.valueAsNumber)}
+      onPointerUp={e=>{
+        if (!dragging.current || !e.isPrimary) return
+        dragging.current = false
+        useSizePreview.setState({value:null})
+        commit(e.currentTarget.valueAsNumber)
+      }}
+      onPointerCancel={cancel} onLostPointerCapture={cancel}/>
+    <button type="button" aria-label="Đặt lại kích thước ảnh giữa" title="Mặc định: 58% cạnh ngắn"
+      disabled={!center || size===DEFAULT_CENTER_SIZE} onClick={()=>commit(DEFAULT_CENTER_SIZE)}>Đặt lại</button>
+  </div>
+}
 
 export function sceneImageLabel(source: string) {
   return gallery.find(image=>image.id===source)?.name ?? source.split(/[\\/]/).at(-1) ?? source
@@ -26,13 +82,14 @@ export function DesignSceneImages() {
   const background = useEditor(s=>s.project?.quickMetadata.backgroundMedia)
   const cover = useEditor(s=>s.project?.quickMetadata.backgroundCover)
   const center = useEditor(s=>s.project?.quickMetadata.centerImage)
+  const size = useSizePreview(s=>s.value) ?? center?.sizePercent ?? DEFAULT_CENTER_SIZE
   const full = previewUrl(background)
   const inset = previewUrl(center?.source)
   if (!full && !inset) return null
   return <div className="scene-photo-design">
     {full && <img className="scene-photo-full" style={{objectFit:cover ? 'cover' : 'fill'}} src={full}
       alt="Nền lớn trong bản xem trước" referrerPolicy="no-referrer"/>}
-    {inset && center && <div className={`scene-photo-tile ${center.shape}`}><img src={inset}
+    {inset && center && <div className={`scene-photo-tile ${center.shape}`} style={{width:`${size}cqmin`}}><img src={inset}
       alt="Ảnh giữa trong bản xem trước" referrerPolicy="no-referrer"/></div>}
   </div>
 }

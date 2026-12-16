@@ -54,6 +54,12 @@
     "icon": [
       "icons/icon.ico"
     ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    },
     "resources": {
       "../../../assets/shaders/": "assets/shaders/",
       "../../../assets/backgrounds/": "assets/backgrounds/",

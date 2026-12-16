@@ -26,7 +26,7 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 .panel-surface { background: rgba(12, 16, 23, .96); border-color: var(--line); }
 .topbar { display: flex; align-items: center; justify-content: space-between; padding: 0 20px 0 17px; border-bottom: 1px solid var(--line); z-index: 8; }
 .brand-group, .top-actions, .project-button, .stage-title, .stage-actions, .toolbar-divider, .timeline-title, .timeline-controls, .panel-heading, .property-row, .statusbar, .statusbar > div { display: flex; align-items: center; }
-.brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: #0b1717; background: linear-gradient(145deg, #a4f1d9, #5cb99e); box-shadow: 0 0 16px rgba(118, 225, 191, .16); }
+.brand-mark { width: 30px; height: 30px; flex-shrink: 0; object-fit: contain; }
 .brand-text { display: flex; flex-direction: column; gap: 0; margin-left: 9px; line-height: 1; letter-spacing: .12em; }
 .brand-text strong { font-size: 11px; font-weight: 700; color: #e5ebf3; }
 .brand-text span { display: flex; align-items: center; margin-top: 4px; font-size: 7px; font-weight: 700; color: #657285; letter-spacing: .26em; }
@@ -115,7 +115,14 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 .scene-grid button { min-height:30px;text-align:left }
 .scene-grid button[aria-pressed="true"] { border-color:#62e0bc;color:#8aeccd }
 .scene-grid i { display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px }
-.transition-library { max-height:230px;overflow:auto }
+.transition-library {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+  /* A scrollable grid must not shrink wrapped labels to its minimum row height. */
+  grid-auto-rows: max-content;
+  max-height: 230px;
+  overflow: auto;
+}
+.transition-library button { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .scene-settings output { font-variant-numeric:tabular-nums }
 .workspace-controls small { overflow-wrap:anywhere }
 .topbar { gap:12px;overflow-x:auto }

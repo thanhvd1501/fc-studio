@@ -6,7 +6,7 @@ import masters from '../../../assets/presets/masters.json'
 import moods from '../../../assets/presets/moods.json'
 import transitions from '../../../assets/presets/transitions.json'
 import {useEditor, realtime} from './stores/editor'
-import {SceneImageGallery, sceneImageLabel} from './SceneImages'
+import {CenterImageSize, DEFAULT_CENTER_SIZE, SceneImageGallery, sceneImageLabel} from './SceneImages'
 import {commands, type CenterImageShape} from './types/bindings'
 import type {SceneFx_Serialize as Scene, TransitionStyle, TitleLayout, Project_Serialize as Project} from './types/bindings'
 
@@ -17,7 +17,17 @@ const sceneOf = (index: number) => ({stageLights:false, ...structuredClone(maste
 const update = (change: (scene: Scene) => void) => edit(p => change(p.sceneFx ??= sceneOf(0)))
 export function selectMaster(index: number) {
   const {project, commit}=useEditor.getState()
-  if(project)commit({...project,sceneFx:sceneOf(index),moodPalette:{...palette(masters[index]!.moods[0])}})
+  const master=masters[index]
+  if (!project || !master) return
+  const meta=project.quickMetadata
+  const background=master.background ?? null
+  // An explicit photo, video or cover is never replaced by a scene change.
+  // A matched plate follows the master until the user chooses their own.
+  const follow=meta.presetBackground && meta.backgroundMedia?.startsWith('builtin-scene://ref-')
+  const quickMetadata=follow || (!meta.backgroundMedia && background)
+    ? {...meta,backgroundMedia:background,backgroundCover:!!background,presetBackground:!!background}
+    : meta
+  commit({...project,quickMetadata,sceneFx:sceneOf(index),moodPalette:{...palette(master.moods[0])}})
 }
 
 export function selectMood(name:string) {
@@ -99,10 +109,15 @@ export function ClipControls({quick}: {quick:boolean}) {
       if (role === 'background') {
         p.quickMetadata.backgroundMedia = path
         p.quickMetadata.backgroundCover = isImage(path)
+        p.quickMetadata.presetBackground = false
         return
       }
       if (role === 'center') {
-        p.quickMetadata.centerImage = { source: path, shape: p.quickMetadata.centerImage?.shape ?? preferredShape }
+        const previous = p.quickMetadata.centerImage
+        p.quickMetadata.centerImage = {
+          source: path, shape: previous?.shape ?? preferredShape,
+          sizePercent: previous?.sizePercent ?? DEFAULT_CENTER_SIZE,
+        }
         return
       }
       const c=main(p)
@@ -131,7 +146,11 @@ export function ClipControls({quick}: {quick:boolean}) {
     setMessage('')
     if (role === 'background') {
       setSourceDraft(null)
-      edit(p => { p.quickMetadata.backgroundMedia = null; p.quickMetadata.backgroundCover = false })
+      edit(p => {
+        p.quickMetadata.backgroundMedia = null
+        p.quickMetadata.backgroundCover = false
+        p.quickMetadata.presetBackground = false
+      })
     } else {
       setCenterDraft(null)
       edit(p => { p.quickMetadata.centerImage = null })
@@ -181,6 +200,7 @@ export function ClipControls({quick}: {quick:boolean}) {
           setPreferredShape(next)
           if (center) edit(p=>{if(p.quickMetadata.centerImage)p.quickMetadata.centerImage.shape=next})
         }}>{shapes.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+        <CenterImageSize key={center?.source}/>
       </div>
       <SceneImageGallery target={galleryTarget} setTarget={setGalleryTarget}
         active={galleryTarget==='background' ? background : center?.source} onSelect={id=>apply(id,galleryTarget)}/>

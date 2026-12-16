@@ -230,10 +230,29 @@ fn independent_scene_images_round_trip_and_participate_in_undo() -> Result<(), B
         p.quick_metadata.center_image = Some(CenterImage {
             source: "builtin-scene://aurora-lake.webp".into(),
             shape: CenterImageShape::RoundedSquare,
+            size_percent: 58,
         });
         Ok(())
     })?;
     let initial = project.clone();
+    let mut legacy = serde_json::to_value(&initial)?;
+    legacy["quickMetadata"]["centerImage"].as_object_mut().unwrap().remove("sizePercent");
+    assert_eq!(Project::from_json(&legacy.to_string())?, initial);
+    for size in [9, 101] {
+        legacy["quickMetadata"]["centerImage"]["sizePercent"] = size.into();
+        assert!(Project::from_json(&legacy.to_string()).is_err());
+    }
+    for size in [10, 100] {
+        history.execute("Resize center photo", &mut project, |p| {
+            p.quick_metadata.center_image.as_mut().unwrap().size_percent = size;
+            Ok(())
+        })?;
+        assert_eq!(Project::from_json(&project.to_json()?)?, project);
+    }
+    history.undo(&mut project)?;
+    assert_eq!(project.quick_metadata.center_image.as_ref().unwrap().size_percent, 10);
+    history.redo(&mut project)?;
+    assert_eq!(project.quick_metadata.center_image.as_ref().unwrap().size_percent, 100);
     for shape in [CenterImageShape::Square, CenterImageShape::RoundedSquare, CenterImageShape::Circle] {
         history.execute("Mask", &mut project, |p| {
             p.quick_metadata.center_image.as_mut().unwrap().shape = shape;

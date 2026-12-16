@@ -8,6 +8,8 @@ export const commands = {
 	setViewportRect: (rect: ViewportRect, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_viewport_rect", { rect }, options)),
 	/**  Pick an image path without copying the asset or granting WebView filesystem access. */
 	chooseSceneImage: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_scene_image", undefined, options)),
+	/**  Pick a local track; cancellation never replaces the current audio. */
+	chooseAudioFile: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_audio_file", undefined, options)),
 	textFonts: (fontFiles: string[], options?: InvokeOptions) => typedError<FontEntry[], AppError>(__TAURI_INVOKE("text_fonts", { fontFiles }, options)),
 	textImportFont: (path: string, options?: InvokeOptions) => typedError<FontEntry[], AppError>(__TAURI_INVOKE("text_import_font", { path }, options)),
 	textParse: (source: string, format: LyricFormat, options?: InvokeOptions) => typedError<LyricDocument_Serialize, AppError>(__TAURI_INVOKE("text_parse", { source, format }, options)),
@@ -94,12 +96,23 @@ export type BiquadBand = {
 
 export type BlendMode = "normal" | "screen" | "add" | "multiply" | "overlay";
 
-export type CenterImage = {
-	source: string,
-	shape: CenterImageShape,
-};
+export type CenterImage = CenterImage_Serialize | CenterImage_Deserialize;
 
 export type CenterImageShape = "square" | "roundedSquare" | "circle";
+
+export type CenterImage_Deserialize = {
+	source: string,
+	shape: CenterImageShape,
+	/**  Side length (or diameter) as a percentage of the shorter frame side. */
+	sizePercent?: number,
+};
+
+export type CenterImage_Serialize = {
+	source: string,
+	shape: CenterImageShape,
+	/**  Side length (or diameter) as a percentage of the shorter frame side. */
+	sizePercent: number,
+};
 
 /**
  *  Serializable view of edit history for the desktop UI. Project snapshots remain
@@ -340,7 +353,12 @@ export type QuickMetadata_Deserialize = {
 	titleLayout: TitleLayout,
 	backgroundMedia?: string | null,
 	backgroundCover?: boolean,
-	centerImage?: CenterImage | null,
+	/**
+	 *  Only backgrounds supplied by a master follow subsequent preset changes.
+	 *  An explicit photo/video choice always takes priority, even after a reload.
+	 */
+	presetBackground?: boolean,
+	centerImage?: CenterImage_Deserialize | null,
 	logo?: string | null,
 };
 
@@ -350,7 +368,12 @@ export type QuickMetadata_Serialize = {
 	titleLayout: TitleLayout,
 	backgroundMedia: string | null,
 	backgroundCover: boolean,
-	centerImage: CenterImage | null,
+	/**
+	 *  Only backgrounds supplied by a master follow subsequent preset changes.
+	 *  An explicit photo/video choice always takes priority, even after a reload.
+	 */
+	presetBackground: boolean,
+	centerImage: CenterImage_Serialize | null,
 	logo: string | null,
 };
 
@@ -491,7 +514,7 @@ export type ViewportRect = {
 	dpiScale: number | null,
 };
 
-export type Visualizer = "radialBars" | "silkOscilloscope" | "dotMatrix3d" | "liquidWave" | "vinylVu" | "ecgRing" | "ecgLine" | "radialSpikes" | "dualMirrorWave" | "orbitPulseRing" | "neonCrown" | "prismHud";
+export type Visualizer = "radialBars" | "silkOscilloscope" | "dotMatrix3d" | "liquidWave" | "vinylVu" | "ecgRing" | "ecgLine" | "radialSpikes" | "dualMirrorWave" | "orbitPulseRing" | "neonCrown" | "prismHud" | "frostLotus" | "skylineFm" | "duneEcho" | "eclipseTransit" | "jadeCascade" | "tidalHelix" | "voltageGate" | "stereoDrift" | "polarCompass" | "violetVortex" | "synthwaveHighway" | "crystalForest" | "neonMonoliths" | "volcanicResonance" | "celestialIslands";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

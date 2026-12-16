@@ -232,13 +232,7 @@ mod windows_renderer {
                     session.frame(1.0 / elapsed.max(0.0001));
                     last_present = std::time::Instant::now();
                     let project = &session.project;
-                    let fps = project.compositions.iter().find(|c| c.id == project.main_composition_id).map_or(60.0, |c| c.frame_rate);
-                    let animation_frame = (session.position as f64 * fps as f64 / 1000.0) as u32;
-                    let analysis = if !project.audio_settings.enabled {None}
-                        else if project.audio_settings.eq_enabled {session.filtered_analysis.as_ref().or(session.analysis.as_ref())}
-                        else {session.analysis.as_ref()};
-                    let mut plan = render_engine::graph::plan_frame(project, animation_frame, analysis)
-                        .map_err(|e| e.message)?;
+                    let mut plan = session.preview_plan().map_err(|e| e.message)?;
                     let background = project.quick_metadata.background_media.clone();
                     let depth=project.depth_path().map(str::to_owned);
                     let shader=project.layer_shader.clone();

@@ -3,7 +3,7 @@ const PULSE_TAU: f32 = 6.28318530718;
 
 fn pulse_energy() -> f32 {
     let beat = beat_metrics();
-    return clamp(0.34 * beat.bass + 0.14 * beat.sub_bass
+    return clamp(0.23 * beat.bass + 0.12 * beat.sub_bass + 0.26 * beat.rms
         + (0.48 + 0.32 * params.effects.y) * params.effects.x, 0.0, 1.0);
 }
 
@@ -17,46 +17,56 @@ fn pulse_band(x: f32) -> f32 {
                spectrum_at(min(bin + 1.5, count - 0.5) / count), fract(index));
 }
 
+// Local, interpolated FFT contours for long, fine strokes. No frequency
+// scrolling: the same position always represents the same part of the song.
+fn spectral_curve(u: f32) -> f32 {
+    let step = 1.0 / params.options.y;
+    return pulse_band(u) * 0.50 + 0.25 * (pulse_band(u - step) + pulse_band(u + step));
+}
+
 fn heartbeat_triangle(x: f32, center: f32, width: f32) -> f32 {
     return max(1.0 - abs(x - center) / width, 0.0);
 }
 
-fn heartbeat_spike(x: f32, center: f32, rise: f32, fall: f32) -> f32 {
-    let width = select(rise, fall, x >= center);
-    return max(1.0 - abs(x - center) / width, 0.0);
+// Closest point on a finite segment. Extending the steep QRS slopes beyond
+// their endpoints would make spurious vertical streaks at high volume.
+fn heartbeat_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let edge = b - a;
+    let t = clamp(dot(p - a, edge) / dot(edge, edge), 0.0, 1.0);
+    return length(p - a - edge * t);
 }
 
-// Graphic P, Q, R, S and T deflections; this is not a medical ECG signal.
-// The crest rises sharply, falls more steeply into S, and can rebound once.
-fn heartbeat_shape(local: f32, variation: f32) -> f32 {
-    return 0.14 * smoothstep(0.0, 1.0, heartbeat_triangle(local, 0.21, 0.070))
-        - 0.22 * heartbeat_spike(local, 0.408, 0.021, 0.027)
-        + heartbeat_spike(local, 0.450, 0.025, 0.040 + 0.009 * variation)
-        - (0.31 + 0.21 * variation) * heartbeat_spike(local, 0.516, 0.025, 0.045)
-        + (0.07 + 0.16 * variation) * heartbeat_spike(local, 0.576, 0.022, 0.027)
-        + 0.24 * smoothstep(0.0, 1.0, heartbeat_triangle(local, 0.692, 0.104));
-}
-
-// Four differently accented and spaced pulses. The period of four makes the
-// circular seam exact; time variation is continuous and independent of seeks.
-fn heartbeat_distance(offset: f32, phase: f32, base: f32, limit: f32, phase_rate: f32, time: f32) -> f32 {
-    let cycle = floor(phase);
-    let slot = cycle - 4.0 * floor(cycle * 0.25);
-    var center: f32;
-    var accent: f32;
-    switch u32(slot) {
-        case 0u: { center = 0.365; accent = 1.42; }
-        case 1u: { center = 0.535; accent = 0.46; }
-        case 2u: { center = 0.428; accent = 1.02; }
-        default: { center = 0.510; accent = 0.63; }
-    }
-    let variation = 0.5 + 0.5 * sin(0.93 * time + 1.87 * slot);
-    let local = fract(phase) - center + 0.450 - 0.025 * (variation - 0.5);
-    let amplitude = min(limit, base * accent * (0.90 + 0.22 * variation));
-    let wave = heartbeat_shape(local, variation);
-    // Approximate perpendicular distance so the sharp edges stay narrow.
-    let slope = (heartbeat_shape(local + 0.001, variation) - wave) * (1000.0 * amplitude * phase_rate);
-    return abs(offset - amplitude * wave) * inverseSqrt(1.0 + slope * slope);
+// Map the four deflections to sub-bass, bass, mid and treble. The contour
+// between them is the live spectrum. With no signal there is no heartbeat.
+fn heartbeat_distance(offset: f32, phase: f32, limit: f32, phase_rate: f32) -> f32 {
+    let slot = fract(phase * 0.25) * 4.0;
+    let i = u32(slot);
+    let beat = beat_metrics();
+    let group = select(select(beat.sub_bass, beat.bass, i == 1u),
+                       select(beat.mid, beat.high, i == 3u), i >= 2u);
+    let center = select(select(0.365, 0.535, i == 1u),
+                        select(0.428, 0.510, i == 3u), i >= 2u);
+    let signal = spectral_curve((floor(slot) + center) * 0.25);
+    let variation = clamp(0.66 * signal + 0.34 * group, 0.0, 1.0);
+    let local = fract(slot) - center + 0.450 - 0.034 * (variation - 0.5);
+    let amplitude = limit * min(1.0, 0.43 * pulse_energy() + 0.79 * variation);
+    let width = 1.0 / phase_rate;
+    let p = vec2<f32>(width * local, offset);
+    let q = vec2<f32>(width * 0.408, -0.22 * amplitude);
+    let r = vec2<f32>(width * 0.450, amplitude);
+    let s = vec2<f32>(width * 0.516, -(0.31 + 0.21 * variation) * amplitude);
+    let after = vec2<f32>(width * 0.576, (0.07 + 0.16 * variation) * amplitude);
+    let start = vec2<f32>(width * 0.382, 0.0);
+    let end = vec2<f32>(width * 0.603, 0.0);
+    let ripple = 0.14 * smoothstep(0.0, 1.0, heartbeat_triangle(local, 0.21, 0.070))
+        + 0.24 * smoothstep(0.0, 1.0, heartbeat_triangle(local, 0.711, 0.104));
+    let baseline = vec2<f32>(select(end.x, start.x, local < 0.49), 0.0);
+    var d = select(abs(offset - amplitude * ripple), length(p - baseline), local > 0.382 && local < 0.603);
+    d = min(d, heartbeat_segment(p, start, q));
+    d = min(d, heartbeat_segment(p, q, r));
+    d = min(d, heartbeat_segment(p, r, s));
+    d = min(d, heartbeat_segment(p, s, after));
+    return min(d, heartbeat_segment(p, after, end));
 }
 
 fn pulse_stroke(distance: f32, half_width: f32, tint: vec3<f32>, glow: f32) -> vec3<f32> {
@@ -70,12 +80,9 @@ fn ecg_ring(p: vec2<f32>) -> vec3<f32> {
     let energy = pulse_energy();
     let radius = length(p);
     let a = atan2(p.y, p.x) / PULSE_TAU + 0.5;
-    let t = globals.time_ms * 0.001;
-    let band = pulse_band(0.5 - 0.5 * cos(a * PULSE_TAU));
+    let band = spectral_curve(0.5 - 0.5 * cos(a * PULSE_TAU));
     let root = 0.238 + 0.037 * energy;
-    let phase = 4.0 * a - t * 1.52;
-    let base = 0.055 + 0.071 * energy + 0.029 * band;
-    let d = heartbeat_distance(radius - root, phase, base, 0.176, 4.0 / (PULSE_TAU * root), t);
+    let d = heartbeat_distance(radius - root - 0.047 * band, 4.0 * a, 0.165, 4.0 / (PULSE_TAU * root));
     let tint = mix(globals.palette_primary.rgb, globals.palette_accent.rgb, 0.45 + 0.32 * cos(a * PULSE_TAU));
     let core_ring = pulse_stroke(abs(radius - root + 0.028), 0.00125, globals.palette_secondary.rgb, 0.14);
     return pulse_stroke(d, 0.0028, tint, 0.22 + 0.14 * energy) + 0.36 * core_ring;
@@ -86,16 +93,12 @@ fn ecg_line(p: vec2<f32>) -> vec3<f32> {
     let half_width = globals.aspect_ratio * 0.46;
     let x = 0.5 + p.x / (2.0 * half_width);
     let clip = smoothstep(0.0, 0.11, x) * smoothstep(0.0, 0.11, 1.0 - x);
-    let t = globals.time_ms * 0.001;
-    let phase = 4.0 * x - t * 1.94;
-    let base = 0.058 + 0.130 * energy + 0.054 * pulse_band(x);
+    let phase = 4.0 * x;
+    let band = spectral_curve(x);
     let rate = 2.0 / half_width;
-    let lead = heartbeat_distance(-p.y, phase, base, 0.25, rate, t);
-    let ghost = heartbeat_distance(-p.y, phase + 0.095, base * 0.82, 0.20, rate, t);
-    let sweep = fract(t * 0.28 + 0.3);
-    let tail_age = fract(sweep - x);
-    // Soften the sweep reset while keeping the whole trace readable.
-    let trail = exp(-7.0 * tail_age) * smoothstep(0.0, 0.024, tail_age);
+    let lead = heartbeat_distance(-p.y - 0.058 * band, phase, 0.24, rate);
+    let ghost = heartbeat_distance(-p.y - 0.038 * band, phase + 0.095, 0.19, rate);
+    let trail = min(1.0, 0.75 * band + 0.68 * energy);
     let tint = mix(globals.palette_primary.rgb, globals.palette_accent.rgb, 0.24 + 0.68 * trail);
     let line = pulse_stroke(lead, 0.0025, tint, 0.20 + 0.13 * energy);
     let echo = pulse_stroke(ghost, 0.0014, globals.palette_secondary.rgb, 0.18);
@@ -110,7 +113,7 @@ fn radial_spikes(p: vec2<f32>) -> vec3<f32> {
     let index = floor(a * count);
     let bin = (index + 0.5) / count;
     let band = pulse_band(0.5 - 0.5 * cos(bin * PULSE_TAU));
-    let total = 0.027 + 0.12 * band + 0.09 * energy;
+    let total = 0.005 + 0.166 * band + 0.046 * energy;
     let root = 0.238 + 0.032 * energy;
     let extent = radius - root;
     // Taper the bars into fine, sharp spines instead of the legacy flat caps.
@@ -126,11 +129,7 @@ fn dual_mirror_wave(p: vec2<f32>) -> vec3<f32> {
     let half_width = globals.aspect_ratio * 0.47;
     let x = 0.5 + p.x / (2.0 * half_width);
     let edge = smoothstep(0.0, 0.16, x) * smoothstep(0.0, 0.16, 1.0 - x);
-    let spectrum = pulse_band(x);
-    let t = globals.time_ms * 0.001;
-    let phase = x * 22.0 - t * 3.2;
-    let ripple = 0.6 + 0.28 * sin(phase) + 0.12 * sin(phase * 1.67 + 1.7);
-    let height = 0.034 + (0.044 + 0.165 * spectrum + 0.091 * energy) * ripple;
+    let height = 0.008 + 0.218 * spectral_curve(x) + 0.047 * energy;
     let d = abs(abs(p.y) - height);
     let tint = mix(globals.palette_secondary.rgb, globals.palette_primary.rgb, smoothstep(-0.03, 0.03, -p.y));
     let line = pulse_stroke(d, 0.0029, tint, 0.23);
@@ -140,17 +139,16 @@ fn dual_mirror_wave(p: vec2<f32>) -> vec3<f32> {
 
 fn orbit_pulse_ring(p: vec2<f32>) -> vec3<f32> {
     let energy = pulse_energy();
-    let t = globals.time_ms * 0.001;
     let angle = atan2(p.y, p.x);
     let radius = length(p);
     let base = 0.227 + 0.042 * energy;
     var light = vec3<f32>(0.0);
     for (var i = 0u; i < 3u; i += 1u) {
         let band = f32(i);
-        let a = angle - t * (0.72 - band * 0.19) + band * 1.94;
-        let spectrum = pulse_band(0.5 - 0.5 * cos(a));
+        let a = angle + band * 1.94;
+        let spectrum = spectral_curve(0.5 - 0.5 * cos(a));
         let orbit = base + band * 0.053 + 0.019 * cos(2.0 * a)
-            + (0.012 + 0.020 * energy) * spectrum;
+            + (0.058 + 0.016 * energy) * spectrum;
         let gate = 0.34 + 0.66 * smoothstep(-0.9, 0.7, cos(a));
         let tint = mix(globals.palette_primary.rgb, globals.palette_accent.rgb, band * 0.37);
         light += gate * pulse_stroke(abs(radius - orbit), 0.0024 - band * 0.00035, tint, 0.15);

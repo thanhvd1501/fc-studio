@@ -16,6 +16,21 @@ pub enum Visualizer {
     OrbitPulseRing,
     NeonCrown,
     PrismHud,
+    FrostLotus,
+    SkylineFm,
+    DuneEcho,
+    EclipseTransit,
+    JadeCascade,
+    TidalHelix,
+    VoltageGate,
+    StereoDrift,
+    PolarCompass,
+    VioletVortex,
+    SynthwaveHighway,
+    CrystalForest,
+    NeonMonoliths,
+    VolcanicResonance,
+    CelestialIslands,
 }
 
 impl Visualizer {
@@ -23,13 +38,33 @@ impl Visualizer {
     pub fn uses_pulse(self) -> bool {
         matches!(
             self,
-            Self::EcgRing
+            Self::RadialBars
+                | Self::SilkOscilloscope
+                | Self::DotMatrix3d
+                | Self::LiquidWave
+                | Self::VinylVu
+                | Self::EcgRing
                 | Self::EcgLine
                 | Self::RadialSpikes
                 | Self::DualMirrorWave
                 | Self::OrbitPulseRing
                 | Self::NeonCrown
                 | Self::PrismHud
+                | Self::FrostLotus
+                | Self::SkylineFm
+                | Self::DuneEcho
+                | Self::EclipseTransit
+                | Self::JadeCascade
+                | Self::TidalHelix
+                | Self::VoltageGate
+                | Self::StereoDrift
+                | Self::PolarCompass
+                | Self::VioletVortex
+                | Self::SynthwaveHighway
+                | Self::CrystalForest
+                | Self::NeonMonoliths
+                | Self::VolcanicResonance
+                | Self::CelestialIslands
         )
     }
 }

@@ -174,13 +174,23 @@ impl GlobalUniforms {
         beat: BeatMetrics,
     ) -> Self {
         let mut bands = vec![0.0_f32; SPECTRUM_BAND_COUNT];
-        if let Some(values) = spectrum {
-            for (slot, value) in bands.iter_mut().zip(values.iter()) {
-                *slot = if value.is_finite() {
-                    value.clamp(0.0, 1.0)
+        if let Some(values) = spectrum.filter(|values| !values.is_empty()) {
+            // Tables can have 128–256 bands. Map both endpoints onto the full
+            // GPU axis instead of filling the remaining high frequencies with 0.
+            let last = values.len() - 1;
+            let read = |i: usize| {
+                let v = values[i];
+                if v.is_finite() {
+                    v.clamp(0.0, 1.0)
                 } else {
                     0.0
-                };
+                }
+            };
+            for (i, slot) in bands.iter_mut().enumerate() {
+                let x = (i * last) as f32 / (SPECTRUM_BAND_COUNT - 1) as f32;
+                let lo = x as usize;
+                let a = read(lo);
+                *slot = a + x.fract() * (read((lo + 1).min(last)) - a);
             }
         }
         Self {
@@ -285,6 +295,25 @@ mod tests {
         assert!(parse_palette_color("nope").is_err());
         let fallback = srgb_hex_to_linear("nope");
         assert_eq!(fallback, [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn sparse_tables_reach_the_last_gpu_band() {
+        let mut spectrum = vec![0.0; 128];
+        spectrum[0] = 0.7;
+        spectrum[127] = 1.0;
+        let globals = GlobalUniforms::for_frame(
+            &MoodPalette::default(),
+            0,
+            0.0,
+            1.0,
+            Some(&spectrum),
+            BeatMetrics::default(),
+        );
+        assert_eq!(globals.spectrum[0], 0.7);
+        assert!((0.49..0.51).contains(&globals.spectrum[254]));
+        assert_eq!(globals.spectrum[255], 1.0);
+        assert_eq!(globals.spectrum[127], 0.0);
     }
 
     #[test]

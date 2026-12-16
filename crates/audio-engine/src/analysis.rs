@@ -124,6 +124,7 @@ impl AudioFrameTable {
                 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (config.fft_size - 1) as f32).cos()
             })
             .collect();
+        let ranges = spectrum_ranges(config);
         let raw: Vec<RawFrame> = (0..total_frames)
             .into_par_iter()
             .map_init(
@@ -140,10 +141,13 @@ impl AudioFrameTable {
                     };
                     let start = offset(frame_index);
                     let end = offset(frame_index + 1);
+                    // End the analysis window at this hop, not 42 ms into the
+                    // future. The first few hops are left-padded with silence.
+                    let window_start = end.saturating_sub(config.fft_size);
                     raw_frame(
-                        &samples[start * CHANNELS..],
-                        end - start,
-                        config,
+                        &samples[window_start * CHANNELS..end * CHANNELS],
+                        &samples[start * CHANNELS..end * CHANNELS],
+                        &ranges,
                         fft.as_ref(),
                         &hann,
                         input,
@@ -163,14 +167,21 @@ impl AudioFrameTable {
         let mut frames = Vec::with_capacity(raw.len());
         for (frame_index, mut source) in raw.into_iter().enumerate() {
             let mut flux = 0.0;
+            let mut strongest_rise = 0.0_f32;
             for (value, previous) in source.bands.iter_mut().zip(previous_bands.iter_mut()) {
                 let alpha = if *value >= *previous { attack } else { release };
                 *value = clamp01(*previous + alpha * (*value - *previous));
-                flux += (*value - *previous).max(0.0);
+                let rise = (*value - *previous).max(0.0);
+                flux += rise;
+                strongest_rise = strongest_rise.max(rise);
                 *previous = *value;
             }
+            // A single drum/harmonic can attack without a big change in
+            // overall volume. Ignore tiny hop-to-hop RMS ripples on held notes.
             let onset = clamp01(
-                (source.rms - previous_rms).max(0.0) * 5.0 + flux / config.band_count as f32 * 0.35,
+                (source.rms - previous_rms - 0.008).max(0.0) * 2.8
+                    + strongest_rise * 0.65
+                    + flux / config.band_count as f32 * 2.0,
             );
             previous_rms = source.rms;
             for (prev, current) in groups.iter_mut().zip(source.groups) {
@@ -228,64 +239,83 @@ struct RawFrame {
     groups: [f32; 4],
 }
 
+/// Fractional FFT bin spans, with finer resolution in the musical low/mid
+/// range. A one-bin minimum smoothly shares a peak between adjacent bands
+/// rather than rounding many neighbouring low frequencies to the same bin.
+fn spectrum_ranges(config: AnalysisConfig) -> Vec<(f32, f32)> {
+    let bins_per_hz = config.fft_size as f32 / SAMPLE_RATE as f32;
+    let edge = |i: usize| {
+        let t = i as f32 / config.band_count as f32;
+        (270.0 * (20_250.0_f32 / 270.0).powf(t) - 250.0) * bins_per_hz
+    };
+    (0..config.band_count)
+        .map(|i| {
+            let (start, end) = (edge(i), edge(i + 1));
+            let center = (start + end) * 0.5;
+            let half = (end - start).max(1.0) * 0.5;
+            (center - half, center + half)
+        })
+        .collect()
+}
+
+fn display_level(power: f32) -> f32 {
+    // Hann power bandwidth is 1.5 bins. A fixed logarithmic transfer preserves
+    // song dynamics: quiet passages stay quiet; no per-frame normalization.
+    let amplitude = (power * (2.0 / 3.0)).sqrt();
+    clamp01((80.0 * amplitude).ln_1p() / 81.0_f32.ln())
+}
+
 fn raw_frame(
     samples: &[f32],
-    hop: usize,
-    config: AnalysisConfig,
+    rms_samples: &[f32],
+    ranges: &[(f32, f32)],
     fft: &dyn rustfft::Fft<f32>,
     hann: &[f32],
     input: &mut [Complex<f32>],
     scratch: &mut [Complex<f32>],
 ) -> RawFrame {
-    let available = (samples.len() / CHANNELS).min(input.len());
-    for ((dest, weight), frame) in input[..available]
+    let padding = input.len() - samples.len() / CHANNELS;
+    input[..padding].fill(Complex::default());
+    for ((dest, weight), frame) in input[padding..]
         .iter_mut()
-        .zip(hann)
+        .zip(&hann[padding..])
         .zip(samples.chunks_exact(CHANNELS))
     {
-        *dest = Complex::new((0.5 * frame[0] + 0.5 * frame[1]) * weight, 0.0);
+        *dest = Complex::new(frame[0] * weight, frame[1] * weight);
     }
-    input[available..].fill(Complex::default());
-    let rms_samples = &samples[..hop * CHANNELS];
     let rms = if rms_samples.is_empty() {
         0.0
     } else {
         clamp01((rms_samples.iter().map(|x| x * x).sum::<f32>() / rms_samples.len() as f32).sqrt())
     };
     fft.process_with_scratch(input, scratch);
-    let positive = input.len() / 2;
-    let scale = 2.0 / input.len() as f32;
-    for bin in &mut input[..positive] {
-        let magnitude = bin.norm() * scale;
-        bin.re = magnitude / (1.0 + magnitude);
+    // Pack L+iR into one FFT. The paired positive/negative bins give twice
+    // the sum of channel powers; this also preserves anti-phase stereo.
+    let n = input.len();
+    let positive = n / 2;
+    let scale = (2.0 / (n - 1) as f32).powi(2);
+    input[0].re = 0.0; // DC is not a sound-wave peak.
+    for k in 1..positive {
+        input[k].re = (input[k].norm_sqr() + input[n - k].norm_sqr()) * scale;
     }
-    let mean = |start: usize, end: usize| {
-        if end <= start {
-            0.0
-        } else {
-            input[start..end].iter().map(|x| x.re).sum::<f32>() / (end - start) as f32
+    let band = |lo: f32, hi: f32| {
+        let start = ((lo + 0.5).floor() as usize).min(positive);
+        let end = ((hi + 0.5).ceil() as usize).min(positive);
+        let mut energy = 0.0;
+        for k in start..end {
+            let overlap = hi.min(k as f32 + 0.5) - lo.max(k as f32 - 0.5);
+            energy += overlap.max(0.0) * input[k].re;
         }
+        display_level(energy)
     };
-    let bin_at = |hz: usize| {
-        (hz * config.fft_size)
-            .div_ceil(SAMPLE_RATE as usize)
-            .min(positive)
-    };
+    let bin_at = |hz: f32| hz * n as f32 / SAMPLE_RATE as f32;
     let groups = [
-        mean(0, bin_at(60)),
-        mean(bin_at(60), bin_at(250)),
-        mean(bin_at(250), bin_at(2000)),
-        mean(bin_at(2000), positive),
+        band(0.5, bin_at(60.0)),
+        band(bin_at(60.0), bin_at(250.0)),
+        band(bin_at(250.0), bin_at(2000.0)),
+        band(bin_at(2000.0), positive as f32),
     ];
-    let bands = (0..config.band_count)
-        .map(|band| {
-            let start = band * positive / config.band_count;
-            mean(
-                start,
-                ((band + 1) * positive / config.band_count).max(start + 1),
-            )
-        })
-        .collect();
+    let bands = ranges.iter().map(|&(lo, hi)| band(lo, hi)).collect();
     RawFrame { bands, rms, groups }
 }
 
@@ -457,6 +487,57 @@ mod tests {
             .frames
             .iter()
             .all(|frame| frame.bands.iter().all(|v| (0.0..=1.0).contains(v))));
+    }
+
+    #[test]
+    fn spectra_follow_stereo_pitch_dynamics_and_rest_without_pre_echo() {
+        const HOP: usize = SAMPLE_RATE as usize / ANALYSIS_FPS as usize;
+        let samples = (0..(HOP * 108))
+            .flat_map(|i| {
+                let (hz, gain) = match i / HOP {
+                    6..=19 => (93.75, 0.6),
+                    30..=43 => (6000.0, 0.4),
+                    47..=57 => (6000.0, 0.02),
+                    _ => (0.0, 0.0),
+                };
+                let s = gain * (std::f32::consts::TAU * hz * i as f32 / SAMPLE_RATE as f32).sin();
+                [s, -s]
+            })
+            .collect();
+        let pcm = buffer(samples);
+        for band_count in [128, 144, 256] {
+            let table = AudioFrameTable::compute_with_config(
+                &pcm,
+                AnalysisConfig {
+                    band_count,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let f = &table.frames;
+            let peak = |frame: &AudioFrame| frame.bands.iter().copied().fold(0.0_f32, f32::max);
+            assert_eq!(peak(&f[5]), 0.0, "future pulse leaked into silence");
+            assert!(f[6].beat_onset > 0.6 && f[30].beat_onset > 0.5);
+            // An abrupt, non-zero-crossing onset is broadband. The fundamental
+            // should dominate its fading click by at least an order of magnitude.
+            assert!(f[12].bass > 0.7 && f[12].bass > 10.0 * f[12].high);
+            assert!(
+                f[39].high > 0.7 && f[39].bass < 0.05,
+                "high={} bass={}",
+                f[39].high,
+                f[39].bass
+            );
+            assert!(f[39].bands[band_count / 2..].iter().any(|x| *x > 0.65));
+            assert!(
+                peak(&f[39]) > peak(&f[57]) + 0.2,
+                "quiet and loud notes flattened"
+            );
+            assert!(
+                f[40].beat_onset < 0.01,
+                "sustained note should not retrigger"
+            );
+            assert!(peak(&f[105]) < 0.001, "release failed to settle");
+        }
     }
 
     #[test]

@@ -22,15 +22,12 @@ fn scene_image_aspect() -> f32 {
 }
 
 fn center_image(under: vec3<f32>, uv: vec2<f32>, shape: f32) -> vec3<f32> {
-    // Normalize both axes in units of frame height; the tile occupies 58%
-    // of the shorter dimension so squares and circles survive portrait layouts.
+    // Normalize both axes in units of frame height; size is relative to the
+    // shorter dimension so squares and circles survive portrait layouts.
     let aspect = scene_image_aspect();
     let p = (uv - 0.5) * vec2<f32>(aspect, 1.0);
-    let half_size = 0.29 * min(1.0, aspect);
-    let radius = select(0.0, half_size * 0.23, shape == 2.0);
-    let q = abs(p) - (half_size - radius);
-    let box_sd = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
-    let sd = select(box_sd, length(p) - half_size, shape == 3.0);
+    let half_size = params.effects.z * min(1.0, aspect);
+    let sd = center_tile_distance(p, half_size, shape);
     let aa = max(fwidth(sd), 0.0001);
     let mask = 1.0 - smoothstep(-aa, aa, sd);
     let shadow = 1.0 - 0.19 * exp(-max(sd, 0.0) / (0.11 * half_size));

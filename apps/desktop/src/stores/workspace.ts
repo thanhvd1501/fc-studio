@@ -14,6 +14,7 @@ type WorkspaceState = {
   lastRect: string
   renderError: string | null
   setAspect: (aspect: PreviewAspect) => void
+  resetView: () => void
   setPanelSize: (side: 'left' | 'right' | 'timeline', size: number) => void
   setOverlayOpen: (open: boolean) => void
   setMenuOpen: (open: boolean) => void
@@ -23,11 +24,16 @@ type WorkspaceState = {
   setRenderError: (error: string | null) => void
 }
 
-export const useWorkspaceStore = create<WorkspaceState>((set) => ({
+const initialView = {
   aspect: '16:9',
-  leftWidth: 260,
+  leftWidth: 340,
   rightWidth: 286,
   timelineHeight: 196,
+} as const
+
+export const useWorkspaceStore = create<WorkspaceState>((set) => ({
+  ...initialView,
+  resetView: () => set(initialView),
   overlayOpen: true,
   menuOpen: false,
   nativeConnected: false,
