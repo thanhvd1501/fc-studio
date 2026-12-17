@@ -83,3 +83,11 @@ Rust dùng cùng bộ xử lý PCM stereo 48 kHz cho loa khi xem trước, FFT v
 - **Tạo WAV remix** ghi một tệp stereo **48 kHz / 24-bit**, tối đa 15 phút, tại nơi người dùng chọn và không ghi đè bài gốc hay tệp đã có. WAV ghi sẵn hiệu ứng DJ, EQ có tác dụng lên tiếng và gain đang đặt; EQ chỉ-phổ không ghi vào WAV. Có thể nghe một đoạn tối đa 20 giây ngay từ file này, không cần xuất video.
 - **Dùng bản remix** lấy đúng WAV đã tạo làm track để preview và xuất. Nền và cấu hình visualizer vẫn giữ. Với cảnh không có mốc dựng, thời lượng theo WAV. Với dự án có lời, cảnh con hoặc clip đã đặt mốc, chỉ thay bài sau xác nhận: mốc cũ giữ nguyên, cảnh chỉ kéo dài nếu WAV dài hơn. Lời cũ có thể không còn khớp nhịp hoặc còn đoạn trống cuối cảnh. **Undo** lấy lại đường dẫn, thời lượng và các cài đặt trước đó; không xóa WAV đã lưu. Không tự ghép nhiều bài hoặc đổi khóa nhạc độc lập.
 
+### Bàn DJ hai deck
+
+Vào **Âm thanh → Mở bàn DJ** và chọn hai tệp nhạc cục bộ (A/B). Mỗi deck có phát/tạm dừng, tua, đặt/về Cue, âm lượng kênh, EQ Bass/Mid/Treble ±9 dB và tempo 85–115% giữ tông trên bộ phát hỗ trợ. Crossfader A ↔ B chuyển với đường cong công suất không đổi. Tín hiệu hai deck trộn vào một đầu ra stereo, có âm lượng tổng và giới hạn đỉnh mềm; đồng hồ kênh đo trước crossfader, đồng hồ tổng đo sau giới hạn đỉnh.
+
+Bàn DJ là nơi nghe/trộn riêng, không đổi bài trong timeline, tệp nguồn, EQ dự án hay WAV Remix đã tạo. Phát deck sẽ tạm dừng timeline; đóng bàn hoặc quay lại phát timeline sẽ dừng deck. Chỉ nạp tệp do người dùng trực tiếp chọn, không tải lên mạng. Bộ phát dùng định dạng WebView hỗ trợ; nếu tệp nén không mở được, hãy dùng WAV/MP3. Không tự nối bài, sync, scratch hay ghi/xuất bản phối của bàn DJ trong bản này. Luồng **Tempo bản remix** vẫn xuất WAV riêng cho một bài.
+
+Mixer dùng [Web Audio](https://www.w3.org/TR/webaudio/) với hai MediaElementAudioSourceNode và một đầu ra. Tempo sử dụng [playbackRate và preservesPitch](https://html.spec.whatwg.org/multipage/media.html#dom-media-preservespitch).
+

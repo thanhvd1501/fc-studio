@@ -9,6 +9,7 @@ import {useEditor, realtime} from './stores/editor'
 import {Icon} from './EditorUI'
 import {CenterImageSize, DEFAULT_CENTER_SIZE, SceneImageGallery, sceneImageLabel} from './SceneImages'
 import {applyLoop, isLocalVideo} from './loopLibrary'
+import {isDjConsoleOpen} from './dj-console-session'
 import {commands, type CenterImageShape} from './types/bindings'
 import type {Atmosphere, SceneFx_Serialize as Scene, TransitionStyle, TitleLayout, Project_Serialize as Project} from './types/bindings'
 
@@ -212,7 +213,7 @@ export function ClipControls({quick}: {quick:boolean}) {
     if(!quick||!isTauri())return
     let active=true
     const stop=getCurrentWebview().onDragDropEvent(e=>{
-      if(active && e.payload.type==='drop'){
+      if(active && e.payload.type==='drop' && !isDjConsoleOpen()){
         const path=e.payload.paths.find(p=>isImage(p)||isVideo(p))
         if(path)apply(path,'background')
       }

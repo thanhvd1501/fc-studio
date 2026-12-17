@@ -1,4 +1,6 @@
 import { DjStudio } from './DjStudio'
+import { DjConsole } from './DjConsole'
+import { isDjConsoleOpen } from './dj-console-session'
 import { Icon } from './EditorUI'
 import { useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
@@ -63,7 +65,22 @@ export function AudioLibrary({showDj}: {showDj: boolean}) {
       setMessage(String(e))
     }
   }
-  useEffect(()=>{if(!isTauri())return;let active=true;let stop:(()=>void)|undefined;void getCurrentWebview().onDragDropEvent(e=>{if(e.payload.type==='drop'){const paths=e.payload.paths;void (async()=>{for(const path of paths)if(/\.(mp3|wave?|flac|ogg)$/i.test(path))await load(path)})()}}).then(fn=>{if(active)stop=fn;else fn()});return()=>{active=false;stop?.()}},[])
+  useEffect(() => {
+    if (!isTauri()) return
+    let active = true
+    let stop: (() => void) | undefined
+    void getCurrentWebview().onDragDropEvent(event => {
+      if (!active || isDjConsoleOpen() || event.payload.type !== 'drop') return
+      const paths = event.payload.paths
+      void (async () => {
+        for (const path of paths) {
+          if (!active || isDjConsoleOpen()) break
+          if (/\.(mp3|wave?|flac|ogg)$/i.test(path)) await load(path)
+        }
+      })()
+    }).then(fn => { if (active) stop = fn; else fn() })
+    return () => { active = false; stop?.() }
+  }, [])
   return <div className="audio-library">
     <h2><Icon name="wave" size={20}/>Thư viện Âm thanh</h2>
     <label className="audio-search"><Icon name="search"/><input aria-label="Tìm âm thanh" placeholder="Tìm kiếm…" value={query} onChange={e=>setQuery(e.target.value)}/></label>
@@ -74,6 +91,7 @@ export function AudioLibrary({showDj}: {showDj: boolean}) {
         if (e.currentTarget.files?.length) setMessage('Mở FC Studio trên Windows để nhập âm thanh vào dự án.')
         e.currentTarget.value=''
       }}/>}
+    {showDj && <DjConsole/>}
     <DjStudio visible={showDj}/>
     <form className="audio-source" onSubmit={e=>{
       e.preventDefault()

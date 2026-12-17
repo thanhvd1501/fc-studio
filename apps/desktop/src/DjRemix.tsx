@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { DjRange } from './DjRange'
+import { DJ_CONSOLE_OPEN } from './dj-console-session'
 import { commands, type Project_Serialize } from './types/bindings'
 import { flushEditorEdits, realtime, transport, useEditor } from './stores/editor'
 
@@ -84,11 +85,13 @@ export function DjRemix({ visible }: { visible: boolean }) {
     const stop = useEditor.subscribe((next, prev) => {
       if (next.playing && !prev.playing && (player.current || busy.current === 'audition')) silence()
     })
+    window.addEventListener(DJ_CONSOLE_OPEN, silence)
     return () => {
       mounted.current = false
       token.current += 1
       stopPlayer()
       stop()
+      window.removeEventListener(DJ_CONSOLE_OPEN, silence)
     }
   }, [])
   useEffect(() => {

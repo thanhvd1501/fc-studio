@@ -3,6 +3,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import textPresets from '../../../assets/presets/text.json'
 import { TitleCards } from './TitleCards'
+import { isDjConsoleOpen } from './dj-console-session'
 import { useEditor } from './stores/editor'
 import { commands, type FontEntry, type LyricAnimation, type LyricDocument_Serialize, type LyricFormat, type LyricLine, type TitleLayout } from './types/bindings'
 
@@ -82,7 +83,7 @@ function Fonts({ lyrics, edit, hasTitle }: { lyrics: LyricDocument_Serialize; ed
     if (!isTauri()) return
     let active = true
     const listener = getCurrentWebview().onDragDropEvent(event => {
-      if (active && event.payload.type === 'drop') {
+      if (active && event.payload.type === 'drop' && !isDjConsoleOpen()) {
         const dropped = event.payload.paths.find(file => /\.(ttf|otf)$/i.test(file))
         if (dropped) setPath(dropped)
       }
