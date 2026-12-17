@@ -146,6 +146,9 @@ impl Project {
     /// Validates invariants that are shared by the editor, renderer and exporter.
     pub fn validate(&self) -> Result<(), AppError> {
         self.lyric_document.validate()?;
+        if let Some(card) = &self.quick_metadata.title_card {
+            card.validate()?;
+        }
         if let Some(image) = &self.quick_metadata.center_image {
             if image.source.trim().is_empty() {
                 return Err(AppError::validation("center image requires a source"));
@@ -479,6 +482,9 @@ pub struct QuickMetadata {
     pub song_title: String,
     pub artist_or_channel: String,
     pub title_layout: TitleLayout,
+    /// None preserves the pre-card title fallback on older projects.
+    #[serde(default)]
+    pub title_card: Option<TitleCard>,
     pub background_media: Option<String>,
     // Legacy image backgrounds used stretch; new explicit selections can use cover.
     #[serde(default)]
@@ -498,12 +504,81 @@ impl Default for QuickMetadata {
             song_title: String::new(),
             artist_or_channel: String::new(),
             title_layout: TitleLayout::Center,
+            title_card: None,
             background_media: None,
             background_cover: false,
             preset_background: false,
             center_image: None,
             logo: None,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TitleAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// Box centre and extent in percent of the canvas. Sizes are maxima, not
+/// minimums: the shaper can shrink a long name to fit the assigned box.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleStyle {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub font_size_px: f32,
+    pub weight: u16,
+    pub font_family: String,
+    pub color: String,
+    pub align: TitleAlign,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleQuote {
+    pub text: String,
+    pub style: TitleStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleCard {
+    pub enabled: bool,
+    pub template_id: String,
+    pub title: TitleStyle,
+    pub artist: TitleStyle,
+    pub quotes: Vec<TitleQuote>,
+}
+
+impl TitleCard {
+    fn validate(&self) -> Result<(), AppError> {
+        if self.quotes.len() > 6 || self.quotes.iter().any(|q| q.text.chars().count() > 512) {
+            return Err(AppError::validation("Use up to six quotes of 512 characters each"));
+        }
+        for style in [&self.title, &self.artist]
+            .into_iter()
+            .chain(self.quotes.iter().map(|q| &q.style))
+        {
+            if !(0.0..=100.0).contains(&style.x)
+                || !(0.0..=100.0).contains(&style.y)
+                || !(1.0..=100.0).contains(&style.width)
+                || !(1.0..=100.0).contains(&style.height)
+                || !(8.0..=512.0).contains(&style.font_size_px)
+                || !(100..=1000).contains(&style.weight)
+                || style.font_family.trim().is_empty()
+                || style.color.len() != 7
+                || !style.color.starts_with('#')
+                || !style.color[1..].bytes().all(|c| c.is_ascii_hexdigit())
+            {
+                return Err(AppError::validation("Invalid title box or typography"));
+            }
+        }
+        Ok(())
     }
 }
 

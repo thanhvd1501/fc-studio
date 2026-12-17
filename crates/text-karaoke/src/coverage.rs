@@ -6,7 +6,7 @@ use glyphon::{
     RasterizedCustomGlyph, Resolution, SwashCache, SwashContent, TextArea, TextAtlas, TextBounds,
     TextRenderer, Viewport,
 };
-use project_schema::{AppError, LyricDocument, LyricLine, TitleLayout};
+use project_schema::{AppError, LyricDocument, LyricLine, TitleLayout, TitleQuote};
 
 /// Source UVs refer to isolated ink rectangles, including overhangs and combining marks.
 pub(super) struct PositionedGlyph {
@@ -150,6 +150,7 @@ impl CoverageBuilder {
         encoder: &mut wgpu::CommandEncoder,
         fonts: &mut FontSystem,
         lines: &[LyricLine],
+        titles: &[TitleQuote],
         doc: &LyricDocument,
         layout: Option<TitleLayout>,
         width: u32,
@@ -161,27 +162,33 @@ impl CoverageBuilder {
         let left = width as f32 * 0.05;
         let limit = device.limits().max_texture_dimension_2d;
         let attrs = crate::fonts::text_attrs(fonts.db(), &doc.text_material);
-        for (index, line) in lines.iter().enumerate() {
-            let mut material = doc.text_material.clone();
-            material.font_size_px *= width.min(height) as f32 / 1080.;
-            let mut buffer = Buffer::new(
-                fonts,
-                glyphon::Metrics::new(material.font_size_px, material.font_size_px * 1.5),
-            );
-            buffer.set_size(fonts, Some(width as f32 * 0.9), Some(height as f32));
-            buffer.set_text(fonts, &line.text, attrs, glyphon::Shaping::Advanced);
-            let (alignment, _) = line_position(layout, height as f32, 0.);
-            for paragraph in &mut buffer.lines {
-                paragraph.set_align(Some(alignment));
-            }
-            buffer.shape_until_scroll(fonts, false);
-            let h = buffer
-                .layout_runs()
-                .map(|r| r.line_top + r.line_height)
-                .fold(0., f32::max);
-            let (_, top) = line_position(layout, height as f32, h);
-            let top = (top - stack_height).max(0.);
-            stack_height += h + 12.;
+        // Timed cues and static title boxes share one glyph mask and draw.
+        for index in 0..lines.len() + titles.len() {
+            let (buffer, left, top) = if let Some(line) = lines.get(index) {
+                let mut material = doc.text_material.clone();
+                material.font_size_px *= width.min(height) as f32 / 1080.;
+                let mut buffer = Buffer::new(
+                    fonts,
+                    glyphon::Metrics::new(material.font_size_px, material.font_size_px * 1.5),
+                );
+                buffer.set_size(fonts, Some(width as f32 * 0.9), Some(height as f32));
+                buffer.set_text(fonts, &line.text, attrs, glyphon::Shaping::Advanced);
+                let (alignment, _) = line_position(layout, height as f32, 0.);
+                for paragraph in &mut buffer.lines {
+                    paragraph.set_align(Some(alignment));
+                }
+                buffer.shape_until_scroll(fonts, false);
+                let h = buffer
+                    .layout_runs()
+                    .map(|r| r.line_top + r.line_height)
+                    .fold(0., f32::max);
+                let (_, top) = line_position(layout, height as f32, h);
+                let top = (top - stack_height).max(0.);
+                stack_height += h + 12.;
+                (buffer, left, top)
+            } else {
+                crate::title::shape(fonts, &titles[index - lines.len()], width, height)
+            };
             let mut offset = 0;
             let starts: Vec<_> = buffer
                 .lines

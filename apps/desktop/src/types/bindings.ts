@@ -6,10 +6,14 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 /** Commands */
 export const commands = {
 	setViewportRect: (rect: ViewportRect, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_viewport_rect", { rect }, options)),
+	watchPreview: (events: Channel<PreviewState>, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("watch_preview", { events }, options)),
 	/**  Pick an image path without copying the asset or granting WebView filesystem access. */
 	chooseSceneImage: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_scene_image", undefined, options)),
 	/**  Pick a local track; cancellation never replaces the current audio. */
 	chooseAudioFile: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_audio_file", undefined, options)),
+	chooseFontFile: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_font_file", undefined, options)),
+	/**  Reuse only the filename, not a possibly protected installation directory. */
+	chooseExportFile: (currentPath: string, options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_export_file", { currentPath }, options)),
 	textFonts: (fontFiles: string[], options?: InvokeOptions) => typedError<FontEntry[], AppError>(__TAURI_INVOKE("text_fonts", { fontFiles }, options)),
 	textImportFont: (path: string, options?: InvokeOptions) => typedError<FontEntry[], AppError>(__TAURI_INVOKE("text_import_font", { path }, options)),
 	textParse: (source: string, format: LyricFormat, options?: InvokeOptions) => typedError<LyricDocument_Serialize, AppError>(__TAURI_INVOKE("text_parse", { source, format }, options)),
@@ -37,7 +41,7 @@ export type AppError = {
 
 export type AspectRatio = "landscape16x9" | "portrait9x16" | "square1x1";
 
-export type Atmosphere = "horizon" | "aurora" | "smoke" | "gold" | "prism" | "dream";
+export type Atmosphere = "horizon" | "aurora" | "smoke" | "gold" | "prism" | "dream" | "silkCurtain" | "sunShafts" | "lunarHalo" | "lensBokeh" | "nebula" | "waterCaustics" | "velvetDunes" | "anamorphicFlare";
 
 export type AudioBinding = AudioBinding_Serialize | AudioBinding_Deserialize;
 
@@ -307,6 +311,8 @@ export type MoodPalette = {
 
 export type Particles = "champagne" | "embers" | "stardust" | "flares" | "neonRain";
 
+export type PreviewState = { state: "loading" } | { state: "ready" } | { state: "failed"; message: string };
+
 export type Project = Project_Serialize | Project_Deserialize;
 
 export type Project_Deserialize = {
@@ -351,6 +357,8 @@ export type QuickMetadata_Deserialize = {
 	songTitle: string,
 	artistOrChannel: string,
 	titleLayout: TitleLayout,
+	/**  None preserves the pre-card title fallback on older projects. */
+	titleCard?: TitleCard | null,
 	backgroundMedia?: string | null,
 	backgroundCover?: boolean,
 	/**
@@ -366,6 +374,8 @@ export type QuickMetadata_Serialize = {
 	songTitle: string,
 	artistOrChannel: string,
 	titleLayout: TitleLayout,
+	/**  None preserves the pre-card title fallback on older projects. */
+	titleCard: TitleCard | null,
 	backgroundMedia: string | null,
 	backgroundCover: boolean,
 	/**
@@ -455,7 +465,38 @@ export type TextSettings_Serialize = {
 	fontFiles: string[],
 };
 
+export type TitleAlign = "left" | "center" | "right";
+
+export type TitleCard = {
+	enabled: boolean,
+	templateId: string,
+	title: TitleStyle,
+	artist: TitleStyle,
+	quotes: TitleQuote[],
+};
+
 export type TitleLayout = "center" | "topLeft" | "topCenter" | "topRight" | "bottomLeft" | "bottomRight";
+
+export type TitleQuote = {
+	text: string,
+	style: TitleStyle,
+};
+
+/**
+ *  Box centre and extent in percent of the canvas. Sizes are maxima, not
+ *  minimums: the shaper can shrink a long name to fit the assigned box.
+ */
+export type TitleStyle = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+	fontSizePx: number | null,
+	weight: number,
+	fontFamily: string,
+	color: string,
+	align: TitleAlign,
+};
 
 export type Transform = {
 	scale: number | null,

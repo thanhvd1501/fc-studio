@@ -582,6 +582,7 @@ impl RenderGraph {
             &self.queue,
             &mut encoder,
             &plan.lyric_document,
+            &plan.title_blocks,
             &plan.title,
             plan.title_layout,
             plan.text_time_ms,

@@ -2,7 +2,9 @@
 
 Ứng dụng desktop để dựng music video và hình ảnh chuyển động theo âm thanh, ưu tiên **Windows 10/11 x64**. Dự án kết hợp giao diện React trong Tauri với engine Rust và preview GPU native qua DirectX 12.
 
-Repository đang trong quá trình phát triển. Các hướng dẫn dưới đây dành cho việc cài đặt và chạy **từ mã nguồn**; cấu hình Tauri hiện tắt tạo bộ cài (`bundle.active: false`).
+**[Tải bản Windows x64 mới nhất](https://github.com/thanhvd1501/fc-studio/releases/latest)** · [Bộ cài EXE](https://github.com/thanhvd1501/fc-studio/releases/latest/download/FC-Studio-Windows-x64-setup.exe) · [Bộ cài MSI](https://github.com/thanhvd1501/fc-studio/releases/latest/download/FC-Studio-Windows-x64.msi)
+
+Chỉ cần cài **một** trong hai bản. Bộ cài đã kèm FFmpeg, ffprobe, ONNX Runtime, DirectML và tài nguyên của ứng dụng. Các liên kết tải sẽ hoạt động sau lần phát hành thành công đầu tiên. Xem [lịch sử phát hành](https://github.com/thanhvd1501/fc-studio/releases) để tải bản cũ.
 
 ## 1. Tổng quan
 
@@ -144,7 +146,7 @@ Nếu FFmpeg đã được cài sẵn, thay giá trị bằng đường dẫn tu
 $env:FC_STUDIO_FFMPEG = 'C:\Tools\ffmpeg\bin\ffmpeg.exe'
 ```
 
-Ngoài biến này, app còn tìm cạnh executable, trong các thư mục sidecar, thư mục phát triển và `PATH`. Dùng biến đường dẫn tuyệt đối giúp tránh khác biệt về thư mục làm việc khi chạy qua các công cụ khác nhau. Repository hiện chưa có script tự tải hoặc đóng gói FFmpeg. Không cần file `.env` hay API key để chạy luồng desktop hiện tại.
+Ngoài biến này, app còn tìm cạnh executable, trong các thư mục sidecar, thư mục phát triển và `PATH`. Dùng biến đường dẫn tuyệt đối giúp tránh khác biệt về thư mục làm việc khi chạy qua các công cụ khác nhau. Khi đóng gói trên máy, script `prepare-windows.ps1` tìm `ffmpeg.exe` qua `PATH` và lấy `ffprobe.exe` trong cùng thư mục. Không cần file `.env` hay API key để chạy luồng desktop hiện tại.
 
 ## 5. Chạy dự án ở chế độ phát triển
 
@@ -187,11 +189,34 @@ Repository hiện không khai báo script `pnpm dev` ở thư mục gốc hoặc
 
 Thu âm bằng **Mic** cần thiết bị input mặc định và quyền microphone của Windows; chọn **Stop recording** để kết thúc. Mỗi lần thu bị giới hạn tối đa 10 phút.
 
-## 7. Build bản release từ mã nguồn
+## 7. Build và phát hành bản Windows x64
 
-Build frontend trước, sau đó build binary Rust với Tauri custom protocol để nhúng frontend đã build:
+### Tự động trên GitHub
+
+Mỗi lần push lên `main`, [workflow Windows release](.github/workflows/release-windows.yml) tự build hai bộ cài và đăng lên [GitHub Releases](https://github.com/thanhvd1501/fc-studio/releases/latest). Không cần tạo tag thủ công. Khi có nhiều lần push liên tiếp, chỉ bản còn ở đầu nhánh `main` mới được phát hành.
+
+- Xem tiến độ hoặc chạy lại trên `main` tại [Actions → Windows release](https://github.com/thanhvd1501/fc-studio/actions/workflows/release-windows.yml).
+- Mỗi bản có tag `windows-<số lần chạy>.<lần thử>`, hai bộ cài và `SHA256SUMS.txt`. Đối chiếu mã kiểm tra bằng `Get-FileHash .\FC-Studio-Windows-x64-setup.exe -Algorithm SHA256`.
+- GitHub Actions phải được bật. Chỉ bước phát hành cần quyền `contents: write` của `GITHUB_TOKEN` do GitHub cấp; không cần thêm token cá nhân.
+
+### Tạo bộ cài trên máy
+
+Sau khi cài dependencies ở mục 4, đảm bảo `ffmpeg.exe` và `ffprobe.exe` nằm trong cùng một thư mục trên `PATH`. Nếu dùng thư mục `.tools/ffmpeg/` ở trên:
 
 ```powershell
+$env:Path = "$PWD\.tools\ffmpeg;$env:Path"
+cargo run --locked --release -p desktop --bin export-bindings
+pnpm --dir apps/desktop run bundle:windows
+```
+
+Lệnh Cargo cập nhật kiểu TypeScript từ Rust trước khi build. Script tiếp theo chuẩn bị các thư viện native, build frontend và đóng gói bằng Tauri. Kết quả nằm tại `target/release/bundle/nsis/` (EXE) và `target/release/bundle/msi/` (MSI).
+
+### Chỉ build binary để chạy thử
+
+Sinh lại bindings, build frontend, sau đó build binary Rust với Tauri custom protocol để nhúng frontend đã build:
+
+```powershell
+cargo run --locked --release -p desktop --bin export-bindings
 pnpm --dir apps/desktop build
 cargo build --release -p desktop --bin desktop --features tauri/custom-protocol
 ```

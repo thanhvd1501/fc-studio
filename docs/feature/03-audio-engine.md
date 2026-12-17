@@ -1,4 +1,4 @@
-﻿# Part 03 — Audio engine
+# Part 03 — Audio engine
 
 ## Loading and preparation
 
@@ -57,3 +57,13 @@ Preview and export share AudioFrameTable::filtered for the EQ spectrum. The edit
 ## Part 10 integration
 
 `automation::envelope` samples the FFT table or a native UMX1 file of normalized drum, bass and vocal magnitudes at 44,100 / 1,024 Hz. It reconstructs exponential attack and release over six time constants at the requested timestamp. A seek needs no previous render state. The separation worker reads a shared stereo PCM snapshot. Playback and the WASAPI callback do no inference. See [Part 10](10-inspector-ai-packaging.md).
+
+
+### EQ trong giao diện
+
+Nút **EQ** trên thanh công cụ mở bảng cân bằng âm thanh. Chọn một trong 10 mẫu hoặc dựng đường cong với tối đa 16 dải bell (peaking). Mỗi dải có công tắc riêng, tần số 20–20.000 Hz, mức tăng/cắt −18 đến +18 dB và Q từ 0,15 đến 12. Q thấp tác động lên dải rộng; Q cao tác động quanh vùng hẹp. Đồ thị biểu thị đáp tuyến của các bộ lọc, không phải phổ của bài nhạc đang phát.
+
+- **Âm thanh và phổ nhạc** điều chỉnh âm khi phát và xuất, đồng thời tác động đến hình phổ. **Chỉ phổ nhạc** giữ nguyên tiếng nhưng thay đổi hình phổ ở cả bản xem trước lẫn video xuất.
+- **Bypass** tắt lọc để nghe so sánh A/B, không mất cấu hình. **Đưa tất cả về 0 dB** giữ tần số, Q và trạng thái của từng dải. Chọn mẫu thay các dải hiện có, có thể **Undo / Redo**; cấu hình lưu cùng dự án.
+- Kéo thanh chỉnh cập nhật đường cong ngay, thả tay mới lưu một lần. Tiếng phát dùng bộ lọc mới sau khi xác nhận; phần phổ xử lý ở luồng nền, bỏ qua các thay đổi cũ còn chờ. Bản xuất luôn tính phổ từ cấu hình đã lưu hiện tại.
+

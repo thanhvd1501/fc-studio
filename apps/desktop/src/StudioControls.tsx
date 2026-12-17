@@ -1,5 +1,6 @@
 import { memo, useDeferredValue, useEffect, useRef } from 'react'
 import { useEditor, realtime, addLayer } from './stores/editor'
+import {hasCardText} from './titleTemplates'
 import {TextStudio} from './TextStudio'
 import {SceneSettings, ClipControls, Director} from './SceneControls'
 export {MasterPreset} from './SceneControls'
@@ -26,5 +27,5 @@ export function LiveMeters() {
 }
 export function StudioStatus() {
  const p=useEditor(s=>s.project),c=p?.compositions.find(c=>c.id===p.mainCompositionId)
- return <span>{c ? [c.width,c.height].join(' × ') : '—'} · FX {c?.renderPasses.filter(p=>p.enabled).length??0} · Title {p?.lyricDocument.lines.length ? `${p.lyricDocument.lines.length} cues` : p?.quickMetadata.songTitle ? 'On' : 'Off'} · EQ {p?.audioSettings.eqEnabled?'On':'Off'} · Layers {c?.layers.length??0} · {p?.audioSettings.track?.split(/[\\/]/).at(-1)||'No audio'} · {((c?.durationMs??0)/1000).toFixed(1)}s</span>
+ return <span>{c ? [c.width,c.height].join(' × ') : '—'} · FX {c?.renderPasses.filter(p=>p.enabled).length??0} · Title {p?.lyricDocument.lines.length ? `${p.lyricDocument.lines.length} cues` : p && hasCardText(p.quickMetadata) ? 'On' : 'Off'} · EQ {p?.audioSettings.eqEnabled?'On':'Off'} · Layers {c?.layers.length??0} · {p?.audioSettings.track?.split(/[\\/]/).at(-1)||'No audio'} · {((c?.durationMs??0)/1000).toFixed(1)}s</span>
 }

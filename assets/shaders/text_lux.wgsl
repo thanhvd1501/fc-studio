@@ -57,5 +57,5 @@ struct V { @builtin(position) position:vec4<f32>, @location(0) uv:vec2<f32>, @lo
  if ((g.flags>>8u)&15u)==6u{color*=1.+0.3*select(sin(phase),g.beat_energy,(g.flags&4096u)!=0u);}
  if (g.flags&15u)==6u {color*=1.+2.*(1.-g.in_progress);}
  if ((g.flags>>4u)&15u)==6u {color*=1.+2.*g.out_progress;}
- let a=mask*v.alpha;return vec4(color*a,a);
+ let a=mask*v.alpha*g.color.a;return vec4(color*a,a);
 }

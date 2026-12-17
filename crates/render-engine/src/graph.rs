@@ -69,6 +69,9 @@ pub struct LayerDraw {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FramePlan {
     pub lyric_document: project_schema::LyricDocument,
+    /// Untimed, separately positioned text. Unlike the old title fallback
+    /// these blocks remain visible even when karaoke cues are active.
+    pub title_blocks: Vec<project_schema::TitleQuote>,
     pub title: String,
     pub title_layout: project_schema::TitleLayout,
     pub text_time_ms: f64,
@@ -300,6 +303,21 @@ fn build_at(
         })
     });
     let (transition, transition_intensity) = active.unwrap_or_default();
+    let meta = &project.quick_metadata;
+    let mut title_blocks = Vec::new();
+    if let Some(card) = meta.title_card.as_ref().filter(|card| card.enabled) {
+        for (text, style) in [(&meta.song_title, &card.title), (&meta.artist_or_channel, &card.artist)]
+            .into_iter()
+            .chain(card.quotes.iter().map(|q| (&q.text, &q.style)))
+        {
+            if !text.trim().is_empty() {
+                title_blocks.push(project_schema::TitleQuote {
+                    text: text.clone(),
+                    style: style.clone(),
+                });
+            }
+        }
+    }
     Ok(FramePlan {
         lyric_document: project_schema::LyricDocument {
             lines: project
@@ -317,12 +335,13 @@ fn build_at(
             animation: project.lyric_document.animation.clone(),
             text_material: project.lyric_document.text_material.clone(),
         },
-        title: if project.lyric_document.lines.is_empty() {
-            project.quick_metadata.song_title.clone()
+        title_blocks,
+        title: if meta.title_card.is_none() && project.lyric_document.lines.is_empty() {
+            meta.song_title.clone()
         } else {
             String::new()
         },
-        title_layout: project.quick_metadata.title_layout,
+        title_layout: meta.title_layout,
         text_time_ms: time_ms,
         scene_fx: project.scene_fx.clone(),
         background_cover: project.quick_metadata.background_cover,

@@ -1,0 +1,114 @@
+name: Windows release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && !github.event.deleted
+    runs-on: windows-2025
+    timeout-minutes: 90
+    concurrency:
+      group: fc-studio-windows-build
+      cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == 1 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install build tools and locked dependencies
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup default stable-x86_64-pc-windows-msvc
+          $pnpm = (Get-Content package.json -Raw | ConvertFrom-Json).packageManager
+          npm install --global $pnpm
+          pnpm install --frozen-lockfile
+
+      # A clean checkout can have stale Specta types until a debug launch. Generate
+      # from Rust before Tauri runs its TypeScript/Vite beforeBuildCommand.
+      - name: Generate frontend bindings from the Rust commands
+        run: cargo run --locked --release -p desktop --bin export-bindings
+
+      - name: Prepare static FFmpeg and ffprobe
+        run: |
+          $build = 'ffmpeg-9.1-full_build'
+          $zip = Join-Path $env:RUNNER_TEMP "$build.zip"
+          $sha = 'f9a83be8f97b8989a223a15e4af234accd0842bacf7c126af5a3aae759785e48'
+          curl.exe -fLsS --retry 3 -o $zip "https://github.com/GyanD/codexffmpeg/releases/download/9.1/$build.zip"
+          if ($LASTEXITCODE -or (Get-FileHash $zip).Hash -ne $sha) { throw 'Invalid FFmpeg download' }
+
+          tar.exe -xf $zip -C $env:RUNNER_TEMP "$build/bin/ffmpeg.exe" "$build/bin/ffprobe.exe" "$build/LICENSE" "$build/README.txt"
+          if ($LASTEXITCODE) { throw 'FFmpeg extraction failed' }
+          $root = Join-Path $env:RUNNER_TEMP $build
+          $encoders = & "$root/bin/ffmpeg.exe" -hide_banner -encoders
+          if ($LASTEXITCODE -or !($encoders -match '\blibx264\b')) { throw 'libx264 is required' }
+          & "$root/bin/ffprobe.exe" -version
+          if ($LASTEXITCODE) { throw 'ffprobe failed' }
+
+          # prepare-windows.ps1 resolves both executables from PATH; release.json bundles *.txt.
+          "$root/bin" >> $env:GITHUB_PATH
+          $stage = New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries
+          Copy-Item "$root/LICENSE" "$stage/ffmpeg-license.txt"
+          Copy-Item "$root/README.txt" "$stage/ffmpeg-build.txt"
+
+      - name: Build Tauri NSIS and MSI installers
+        run: pnpm --dir apps/desktop run bundle:windows
+
+      - name: Give release assets stable names
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item 'target/release/bundle/nsis/*-setup.exe' dist/FC-Studio-Windows-x64-setup.exe
+          Copy-Item 'target/release/bundle/msi/*.msi' dist/FC-Studio-Windows-x64.msi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency: fc-studio-windows-publish
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+          path: dist
+
+      - name: Publish both installers for the current main commit
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "main has moved; skipping this superseded release."
+            exit 0
+          fi
+          exe=FC-Studio-Windows-x64-setup.exe
+          msi=FC-Studio-Windows-x64.msi
+          test -s "$exe" && test -s "$msi" || { echo "Missing installer"; exit 1; }
+          sha256sum "$exe" "$msi" > SHA256SUMS.txt
+          build="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          gh release create "windows-$build" "$exe" "$msi" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "FC Studio · Windows x64 · Build $build" \
+            --notes "Cài một trong hai bản EXE hoặc MSI. Commit: $GITHUB_SHA. Bao gồm [FFmpeg 9.1 và ffprobe](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) (GPLv3)."

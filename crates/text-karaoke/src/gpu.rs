@@ -1,6 +1,6 @@
 use crate::coverage::CoverageBuilder;
 use glyphon::FontSystem;
-use project_schema::{AppError, LyricAnimation, LyricDocument, LyricLine};
+use project_schema::{AppError, LyricAnimation, LyricDocument, LyricLine, TitleQuote};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -19,6 +19,15 @@ pub struct GlyphInstance {
 }
 fn progress(t: f64, start: u32, duration: u32) -> f32 {
     ((t - f64::from(start)) / f64::from(duration.max(1))).clamp(0., 1.) as f32
+}
+fn tint(color: &str) -> [f32; 4] {
+    let rgb = u32::from_str_radix(color.trim_start_matches('#'), 16).unwrap_or(0xffffff);
+    [
+        ((rgb >> 16) & 255) as f32 / 255.,
+        ((rgb >> 8) & 255) as f32 / 255.,
+        (rgb & 255) as f32 / 255.,
+        1.,
+    ]
 }
 pub fn instance(
     line: &LyricLine,
@@ -50,8 +59,6 @@ pub fn instance(
     let phase =
         ((t - f64::from(line.start_ms)) / f64::from(s.loop_ms.max(1))).rem_euclid(1.) as f32;
     let anim = |a: LyricAnimation| a as u32;
-    let hex = doc.text_material.color.trim_start_matches('#');
-    let rgb = u32::from_str_radix(hex, 16).unwrap_or(0xffffff);
     GlyphInstance {
         rect: [0.; 4],
         char_index: line
@@ -80,12 +87,7 @@ pub fn instance(
             | (anim(doc.animation.out_animation) << 4)
             | (anim(doc.animation.loop_animation) << 8)
             | ((s.beat_sync as u32) << 12),
-        color: [
-            ((rgb >> 16) & 255) as f32 / 255.,
-            ((rgb >> 8) & 255) as f32 / 255.,
-            (rgb & 255) as f32 / 255.,
-            1.,
-        ],
+        color: tint(&doc.text_material.color),
         effects: [
             doc.text_material.glow_intensity,
             doc.text_material.extrusion_depth,
@@ -113,6 +115,9 @@ struct Timing {
 
 struct Layout {
     document: LyricDocument,
+    titles: Vec<TitleQuote>,
+    /// One block index per static glyph, after the timed glyphs in `instances`.
+    title_indices: Vec<usize>,
     title: String,
     placement: project_schema::TitleLayout,
     size: (u32, u32),
@@ -219,6 +224,7 @@ impl TextPass {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         doc: &LyricDocument,
+        titles: &[TitleQuote],
         title: &str,
         title_layout: project_schema::TitleLayout,
         t: f64,
@@ -226,7 +232,7 @@ impl TextPass {
         width: u32,
         height: u32,
     ) -> Result<Option<(wgpu::BindGroup, u32)>, AppError> {
-        if doc.lines.is_empty() && title.is_empty() {
+        if doc.lines.is_empty() && title.is_empty() && titles.is_empty() {
             return Ok(None);
         }
         if doc.settings.font_files != self.loaded {
@@ -242,11 +248,16 @@ impl TextPass {
             c.size == (width, height)
                 && c.title == title
                 && c.placement == title_layout
+                && c.titles.len() == titles.len()
+                && c.titles
+                    .iter()
+                    .zip(titles)
+                    .all(|(a, b)| crate::title::same_shape(a, b))
                 && c.document == *doc
         });
         if !same {
             doc.validate()?;
-            let is_title = doc.lines.is_empty();
+            let is_title = doc.lines.is_empty() && !title.is_empty();
             let fallback;
             let lines = if is_title {
                 fallback = [LyricLine {
@@ -266,6 +277,7 @@ impl TextPass {
                 encoder,
                 &mut self.fonts,
                 lines,
+                titles,
                 doc,
                 is_title.then_some(title_layout),
                 width,
@@ -273,6 +285,8 @@ impl TextPass {
             )?;
             let mut cached = Layout {
                 document: doc.clone(),
+                titles: titles.to_vec(),
+                title_indices: Vec::new(),
                 title: title.to_owned(),
                 placement: title_layout,
                 size: (width, height),
@@ -288,14 +302,16 @@ impl TextPass {
                 // Rank by shaped cluster, not scalar count: NFD diacritics and base glyphs
                 // advance together, and ligatures own their full advance.
                 let mut starts: Vec<Vec<usize>> = vec![Vec::new(); lines.len()];
-                for glyph in &glyphs {
+                let (timed, labels) =
+                    glyphs.split_at(glyphs.partition_point(|g| g.line < lines.len()));
+                for glyph in timed {
                     starts[glyph.line].push(glyph.cluster_byte);
                 }
                 for line in &mut starts {
                     line.sort_unstable();
                     line.dedup();
                 }
-                for glyph in glyphs {
+                for glyph in timed {
                     let line = &lines[glyph.line];
                     let byte = glyph.cluster_byte;
                     let ranks = &starts[glyph.line];
@@ -335,6 +351,43 @@ impl TextPass {
                         ],
                         cluster: glyph.cluster,
                     });
+                }
+                // All shadows go under all letters, so adjacent glyphs and
+                // combining marks cannot shade each other. Static labels don't
+                // inherit karaoke fill, cue fades, beat animation or presets.
+                for shadow in [true, false] {
+                    for glyph in labels {
+                        let index = glyph.line - lines.len();
+                        let style = &titles[index].style;
+                        let [x, y] = crate::title::origin(style, width, height);
+                        let mut rect = glyph.ink;
+                        let mut cluster = glyph.cluster;
+                        rect[0] += x;
+                        rect[1] += y;
+                        cluster[0] += x;
+                        cluster[1] += y;
+                        let color = if shadow {
+                            rect[1] += (height.min(width) as f32 / 540.).round().max(1.);
+                            [0.01, 0.02, 0.06, 0.68]
+                        } else {
+                            tint(&style.color)
+                        };
+                        cached.title_indices.push(index);
+                        cached.instances.push(GpuGlyph {
+                            material: GlyphInstance {
+                                rect,
+                                color,
+                                ..bytemuck::Zeroable::zeroed()
+                            },
+                            uv_screen: [
+                                glyph.atlas_origin[0],
+                                glyph.atlas_origin[1],
+                                width as f32,
+                                height as f32,
+                            ],
+                            cluster,
+                        });
+                    }
                 }
                 let bytes = std::mem::size_of_val(cached.instances.as_slice()) as u64;
                 if bytes > u64::from(device.limits().max_storage_buffer_binding_size) {
@@ -377,7 +430,22 @@ impl TextPass {
         let Some((group, storage)) = &cache.gpu else {
             return Ok(None);
         };
-        for (glyph, timing) in cache.instances.iter_mut().zip(&cache.timings) {
+        // A drag only changes integer translations. The expensive text
+        // shaping, rasterization and atlas allocation stay cached.
+        let moved = cache.titles != titles;
+        let (animated, labels) = cache.instances.split_at_mut(cache.timings.len());
+        if moved {
+            for (glyph, &index) in labels.iter_mut().zip(&cache.title_indices) {
+                let old = crate::title::origin(&cache.titles[index].style, width, height);
+                let new = crate::title::origin(&titles[index].style, width, height);
+                for axis in 0..2 {
+                    glyph.material.rect[axis] += new[axis] - old[axis];
+                    glyph.cluster[axis] += new[axis] - old[axis];
+                }
+            }
+            cache.titles.clone_from_slice(titles);
+        }
+        for (glyph, timing) in animated.iter_mut().zip(&cache.timings) {
             let m = &mut glyph.material;
             let start = timing.line[0];
             let end = timing.line[1];
@@ -410,7 +478,11 @@ impl TextPass {
                 0.
             };
         }
-        queue.write_buffer(storage, 0, bytemuck::cast_slice(&cache.instances));
+        if !same || moved {
+            queue.write_buffer(storage, 0, bytemuck::cast_slice(&cache.instances));
+        } else if !animated.is_empty() {
+            queue.write_buffer(storage, 0, bytemuck::cast_slice(animated));
+        }
         Ok(Some((group.clone(), cache.instances.len() as u32)))
     }
     pub fn draw(

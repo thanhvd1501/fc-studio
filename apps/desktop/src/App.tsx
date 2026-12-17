@@ -10,6 +10,9 @@ import { Channel, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ExportQueue } from './ExportQueue'
+import { EqStudio } from './EqStudio'
+import { TitleOverlay } from './TitleCards'
+import { hasCardText } from './titleTemplates'
 import { DesignSceneImages } from './SceneImages'
 import { commands, type PreviewState } from './types/bindings'
 import { useWorkspaceStore, type PreviewAspect } from './stores/workspace'
@@ -27,7 +30,7 @@ function App() {
   const eqEnabled = useEditor(s => s.project?.audioSettings.eqEnabled)
   const frameRate = useEditor(s => s.project?.exportConfig.fps)
   const resolution = useEditor(s => s.project?.exportConfig.resolution)
-  const hasText = useEditor(s => Boolean(s.project?.quickMetadata.songTitle || s.project?.lyricDocument.lines.length))
+  const hasText = useEditor(s => Boolean(s.project && (hasCardText(s.project.quickMetadata) || s.project.lyricDocument.lines.length)))
   const hasSceneImages = useEditor(s => Boolean(s.project?.quickMetadata.backgroundMedia || s.project?.quickMetadata.centerImage))
   const composition = useEditor(s => s.project?.compositions.find(c => c.id === s.project?.mainCompositionId))
   const zoneRef = useRef<HTMLDivElement>(null)
@@ -158,17 +161,18 @@ function App() {
 
   return <main className={`studio-shell ${nativeConnected ? 'native-preview' : 'design-preview'}`} style={{ gridTemplateColumns: `minmax(210px,${leftWidth}px) 5px minmax(300px,1fr) 5px ${inspector ? `minmax(220px,${rightWidth}px)` : '0px'}`, gridTemplateRows: `56px minmax(230px,1fr) 5px ${timelineHeight}px 30px` }}>
     <header className="topbar panel-surface" style={{ gridColumn: '1 / -1' }}>
-      <nav className="brand-group" aria-label="Chế độ editor"><img className="brand-mark" src={studioIcon} alt="FC Studio" draggable={false}/>{['Nhanh','Âm thanh','Viz','Đầu đề','FX'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}<button aria-pressed={inspector} onClick={()=>setInspector(!inspector)}>Inspector</button><button aria-pressed={eqEnabled} onClick={()=>useEditor.getState().edit(p=>{p.audioSettings.eqEnabled=!p.audioSettings.eqEnabled})}>EQ</button></nav><MasterPreset/>
+      <nav className="brand-group" aria-label="Chế độ editor"><img className="brand-mark" src={studioIcon} alt="FC Studio" draggable={false}/>{['Nhanh','Âm thanh','Viz','Đầu đề','FX'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}<button aria-pressed={inspector} onClick={()=>setInspector(!inspector)}>Inspector</button><button aria-pressed={tab==='EQ'} aria-controls={tab==='EQ' ? 'eq-studio' : undefined} title={eqEnabled ? 'Cài đặt EQ (đang bật)' : 'Cài đặt EQ'} onClick={()=>setTab('EQ')}>EQ{eqEnabled && <span className="eq-active-dot" aria-hidden="true"/>}</button></nav><MasterPreset/>
       <div className="top-actions"><HistoryButtons/><button className="icon-button" aria-label="Project options"><Icon name="dots"/></button><ExportQueue/></div>
     </header>
     <aside className="left-panel panel-surface" style={{ gridColumn: 1, gridRow: 2 }}>
-      <div hidden={!['Nhanh', 'Âm thanh'].includes(tab)}><AudioLibrary/></div>{tab === 'Nhanh' ? <details className="quick-settings" open><summary>Ảnh nền · Thiết lập nhanh</summary><WorkspacePanel tab={tab}/></details> : tab !== 'Âm thanh' && <WorkspacePanel tab={tab}/>}
+      <div hidden={!['Nhanh', 'Âm thanh'].includes(tab)}><AudioLibrary/></div>{tab === 'EQ' ? <EqStudio/> : tab === 'Nhanh' ? <details className="quick-settings" open><summary>Ảnh nền · Thiết lập nhanh</summary><WorkspacePanel tab={tab}/></details> : tab !== 'Âm thanh' && <WorkspacePanel tab={tab}/>}
     </aside>
     <button className="resize-handle vertical" style={{ gridColumn: 2, gridRow: 2 }} aria-label="Resize project panel" onPointerDown={(e) => resizeStart('left', e)}/>
     <section className="center-stage" style={{ gridColumn: 3, gridRow: 2 }}>
       <div className="stage-toolbar"><div className="stage-title"><span className="stage-light"/><span>COMPOSITION</span><b>MAIN</b></div><div className="stage-actions"><button className="aspect-button" aria-label="Preview aspect ratio" onClick={() => useWorkspaceStore.getState().setMenuOpen(!menuOpen)}>{aspect}<Icon name="chevron" size={13}/></button>{menuOpen && <div className="aspect-menu floating-menu" role="menu">{aspects.map((value) => <button key={value} role="menuitem" className={value === aspect ? 'selected' : ''} onClick={() => { useWorkspaceStore.getState().setAspect(value); useWorkspaceStore.getState().setMenuOpen(false) }}><span>{value}</span><small>{value === 'FIT' ? 'Fit to window' : `Canvas ${value}`}</small></button>)}</div>}<select aria-label="Resolution" value={resolution||'fullHd1080p'} onChange={e=>useEditor.getState().edit(p=>{const sizes={hd720p:[1280,720],fullHd1080p:[1920,1080],qhd1440p:[2560,1440],uhd4K:[3840,2160]} as const;const key=e.target.value as keyof typeof sizes;p.exportConfig.resolution=key;const c=p.compositions.find(c=>c.id===p.mainCompositionId);if(c){c.width=sizes[key][0];c.height=sizes[key][1]}})}>{[['hd720p','720p'],['fullHd1080p','1080p'],['qhd1440p','1440p'],['uhd4K','4K']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select><button onClick={() => useWorkspaceStore.getState().resetView()}>Reset view</button><span className="toolbar-divider"/><button className="zoom-button"><Icon name="zoom" size={15}/>100%</button></div></div>
       <div className="viewport-zone" ref={zoneRef} aria-label="Native graphics preview viewport"><div className="viewport-frame" ref={viewportRef} data-preview={preview?.state ?? 'design'} aria-busy={preview?.state === 'loading'}>
         {!nativeConnected && <DesignSceneImages/>}
+        <TitleOverlay native={nativeConnected} editing={tab === 'Đầu đề'}/>
         <div className="viewport-guides" aria-hidden="true"><span className="guide-corner tl"/><span className="guide-corner tr"/><span className="guide-corner bl"/><span className="guide-corner br"/></div>
         <div className="viewport-hud"><span><span className="hud-pulse"/> {previewLabel}</span><span>{lastRect}</span></div>
         {preview && !nativeConnected ? <div className="preview-notice" role={previewError ? 'alert' : 'status'}>

@@ -86,7 +86,7 @@ export function SceneSettings({project:p,quick}: {project:Project,quick:boolean}
     <label>Khí quyển<select value={p.sceneFx?.atmosphere??''} onChange={e=>update(s=>{s.atmosphere=e.target.value as Scene['atmosphere'] || null})}>
       <option value="">Tắt</option>{Object.entries(atmospheres).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
     <label>Đèn sân khấu<input type="checkbox" checked={s.stageLights ?? false} onChange={e=>update(scene=>{scene.stageLights=e.target.checked})}/></label>
-    {quick && <label>Bố cục tiêu đề<select value={p.quickMetadata.titleLayout} onChange={e=>edit(p=>{p.quickMetadata.titleLayout=e.target.value as TitleLayout})}>{['center','topLeft','topCenter','topRight','bottomLeft','bottomRight'].map(name=><option key={name}>{name}</option>)}</select></label>}
+    {quick && !p.quickMetadata.titleCard && <label>Bố cục tiêu đề<select value={p.quickMetadata.titleLayout} onChange={e=>edit(p=>{p.quickMetadata.titleLayout=e.target.value as TitleLayout})}>{['center','topLeft','topCenter','topRight','bottomLeft','bottomRight'].map(name=><option key={name}>{name}</option>)}</select></label>}
   </section>
 }
 

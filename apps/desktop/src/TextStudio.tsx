@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import textPresets from '../../../assets/presets/text.json'
+import { TitleCards } from './TitleCards'
 import { useEditor } from './stores/editor'
 import { commands, type FontEntry, type LyricAnimation, type LyricDocument_Serialize, type LyricFormat, type LyricLine, type TitleLayout } from './types/bindings'
 
@@ -255,14 +256,12 @@ export function TextStudio() {
   }
 
   return <section className="text-studio">
-    <label>Đầu đề<input value={project.quickMetadata.songTitle} onChange={event => {
-      const title = event.target.value
-      edit(draft => { draft.quickMetadata.songTitle = title })
-    }} /></label>
-    <SelectField label="Bố cục" value={project.quickMetadata.titleLayout}
+    <TitleCards/>
+    <strong className="type-divider">{project.quickMetadata.titleCard ? 'Lời bài hát & karaoke' : 'Đầu đề cổ điển & karaoke'}</strong>
+    {!project.quickMetadata.titleCard && <SelectField label="Bố cục" value={project.quickMetadata.titleLayout}
       onChange={value => edit(draft => { draft.quickMetadata.titleLayout = value as TitleLayout })}>
       {Object.entries(layouts).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-    </SelectField>
+    </SelectField>}
     <nav aria-label="Công cụ Đầu đề">{tabs.map(name =>
       <button key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}</nav>
     <SelectField label="Chế độ" value={lyrics.settings.karaoke ? 'karaoke' : 'subtitle'}

@@ -69,19 +69,36 @@ impl AudioFrameTable {
         audio: &AudioBuffer,
         settings: &AudioSettings,
     ) -> Result<Option<Self>, AppError> {
+        Self::filtered_samples(audio.samples(), settings)
+    }
+
+    /// Compute the same table from shared, validated canonical L/R PCM.
+    pub fn filtered_samples(
+        samples: &[f32],
+        settings: &AudioSettings,
+    ) -> Result<Option<Self>, AppError> {
         let mut left = filters::EqChain::from_settings(settings, SAMPLE_RATE as f32)
             .map_err(|error| AppError::new("audio_eq", error))?;
-        if left.filters().is_empty() {
+        if !settings
+            .eq_bands
+            .iter()
+            .any(|band| band.enabled && band.gain_db != 0.0)
+        {
             return Ok(None);
+        }
+        if samples.len() % CHANNELS != 0 {
+            return Err(AppError::validation(
+                "PCM must contain complete stereo frames",
+            ));
         }
         left.set_enabled(true);
         let mut right = left.clone();
-        let mut filtered = audio.clone();
-        for frame in filtered.samples.chunks_exact_mut(CHANNELS) {
-            frame[0] = left.process_sample(frame[0]);
-            frame[1] = right.process_sample(frame[1]);
+        let mut filtered = Vec::with_capacity(samples.len());
+        for frame in samples.chunks_exact(CHANNELS) {
+            filtered.push(left.process_sample(frame[0]));
+            filtered.push(right.process_sample(frame[1]));
         }
-        Self::compute(&filtered).map(Some)
+        Self::compute(&AudioBuffer { samples: filtered }).map(Some)
     }
 }
 
@@ -119,6 +136,31 @@ impl PreparedTrack {
 mod tests {
     use super::*;
     use project_schema::BiquadBand;
+    #[test]
+    fn shared_analysis_skips_disabled_and_flat_bands() {
+        let settings = AudioSettings {
+            eq_bands: vec![
+                BiquadBand {
+                    frequency_hz: 440.0,
+                    gain_db: 0.0,
+                    q: 1.0,
+                    enabled: true,
+                },
+                BiquadBand {
+                    frequency_hz: 1900.0,
+                    gain_db: 9.0,
+                    q: 1.5,
+                    enabled: false,
+                },
+            ],
+            ..AudioSettings::default()
+        };
+        let source = [0.1f32, -0.1, -0.2, 0.2];
+        assert!(AudioFrameTable::filtered_samples(&source, &settings)
+            .unwrap()
+            .is_none());
+    }
+
     #[test]
     fn toggling_eq_restores_identical_analysis() {
         let audio = decode_bytes(decode::tests::wav(48000, 2, 4800), Some("wav")).unwrap();
