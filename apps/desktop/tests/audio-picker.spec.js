@@ -49,7 +49,7 @@ test('Add Audio immediately picks a local track, independent of the Suno input',
   await add.click()
   await expect.poll(calls).toEqual(['dialog', 'dialog', localTrack, 'commit'])
   await expect(source).toHaveValue('  ' + sunoUrl + '  ')
-  await expect(page.getByRole('button', { name: /Đêm phố\.WAV/ })).toBeVisible()
+  await expect(page.locator('.audio-library').getByRole('button', { name: /Đêm phố\.WAV/ })).toBeVisible()
   const current = () => page.evaluate(async () => {
     const { useEditor, waveform } = await import('/src/stores/editor.ts')
     return [useEditor.getState().project.audioSettings.track, waveform.duration, waveform.peaks]

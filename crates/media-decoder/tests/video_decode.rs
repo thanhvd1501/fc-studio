@@ -308,3 +308,72 @@ fn uneven_vfr_loop_uses_same_absolute_timeline_in_preview_and_export() {
     let _ = fs::remove_file(original);
     let _ = fs::remove_file(vfr);
 }
+
+#[test]
+fn packaged_loop_skips_elapsed_cycles_but_keeps_absolute_frame_indices() {
+    assert!(VideoSource::scene("builtin-loop://../aurora-drift.mp4").is_err());
+    assert!(VideoSource::scene("builtin-loop://unlisted.mp4").is_err());
+    let source = VideoSource::scene("builtin-loop://aurora-drift.mp4").unwrap();
+    let Some(sidecar) = support::test_sidecar() else {
+        eprintln!("skipped: install FFmpeg sidecars or set FC_STUDIO_FFMPEG");
+        return;
+    };
+    let info = sidecar.probe(&source).unwrap();
+    assert_eq!(info.loop_period, Some(144));
+    assert_eq!(info.source_frame_rate.loop_sample(5_999.999), 143);
+    assert_eq!(info.source_frame_rate.loop_sample(6_000.000), 144);
+    let poster = sidecar.poster_jpeg(&source).unwrap();
+    assert!(poster.starts_with(&[0xff, 0xd8]));
+    let preview = PreviewDecoder::open(sidecar, source, true).unwrap();
+    let seek = |index| {
+        preview.request_frame(index).unwrap();
+        wait_until(|| {
+            preview
+                .newest_frame_shared()
+                .unwrap()
+                .is_some_and(|frame| frame.frame_index == index)
+        });
+        preview.newest_frame_shared().unwrap().unwrap()
+    };
+    let first = seek(0);
+    let next = seek(1);
+    let far = seek(144 * 200 + 1);
+    assert_eq!(next.y, far.y);
+    assert_eq!(next.uv, far.uv);
+    let last = seek(143);
+    let starts = preview.process_starts();
+    assert_ne!(last.y, first.y);
+    assert_eq!(seek(144).y, first.y);
+    assert_eq!(seek(145).y, next.y);
+    assert_eq!(preview.process_starts(), starts);
+}
+
+#[test]
+fn installed_loop_gallery_has_unique_resolvable_clips_and_posters() {
+    let gallery: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../../assets/loops/gallery.json")).unwrap();
+    let sidecar = support::test_sidecar();
+    let mut ids = std::collections::HashSet::new();
+    assert!(gallery.len() >= 10);
+    for clip in &gallery {
+        let id = clip["id"].as_str().unwrap();
+        assert!(ids.insert(id));
+        assert!(clip["name"].as_str().is_some_and(|s| !s.trim().is_empty()));
+        assert!(clip["mood"].as_str().is_some_and(|s| !s.trim().is_empty()));
+        let source = VideoSource::scene(&format!("builtin-loop://{id}.mp4")).unwrap();
+        let VideoSource::File(ref path) = source else {
+            panic!("expected a bundled clip")
+        };
+        let webp = fs::read(path.with_extension("webp")).unwrap();
+        assert!(webp.starts_with(b"RIFF") && webp.get(8..12) == Some(&b"WEBP"[..]));
+        if let Some(sidecar) = &sidecar {
+            let info = sidecar.probe(&source).unwrap();
+            assert_eq!((info.width, info.height), (1280, 720));
+            assert_eq!(info.source_frame_rate, FrameRate::new(24, 1).unwrap());
+            assert!(
+                info.loop_period.is_some(),
+                "{id}: expected a stable frame count"
+            );
+        }
+    }
+}

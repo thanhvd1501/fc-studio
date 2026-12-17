@@ -58,6 +58,13 @@ impl FrameRate {
             .map_err(|_| AppError::validation("video frame count exceeds addressable range"))
     }
 
+    /// Both scene passes sample the same decoded CFR stream at the exact
+    /// composition timestamp. Never advance by an estimated playback delta.
+    pub fn loop_sample(self, time_ms: f64) -> u64 {
+        let n = time_ms * f64::from(self.numerator) / (1000.0 * f64::from(self.denominator));
+        (n + 1e-8).floor() as u64
+    }
+
     /// Nearest CFR frame for a playhead position (ties round upward).
     pub fn frame_at_ms(self, playhead_ms: u64) -> Result<u64, AppError> {
         Self::new(self.numerator, self.denominator)?;
@@ -79,7 +86,46 @@ pub enum VideoSource {
     Url(Url),
 }
 
+pub const BUILTIN_LOOP_PREFIX: &str = "builtin-loop://";
+const LOOP_GALLERY: &str = include_str!("../../../assets/loops/gallery.json");
+
 impl VideoSource {
+    /// Resolve only registered identifiers, never paths supplied after the URI scheme.
+    pub fn scene(path: &str) -> Result<Self, AppError> {
+        if let Some(name) = path.strip_prefix(BUILTIN_LOOP_PREFIX) {
+            let catalog: Vec<Value> = serde_json::from_str(LOOP_GALLERY)
+                .map_err(|e| AppError::new("loop_gallery", e.to_string()))?;
+            let allowed = name.strip_suffix(".mp4").is_some_and(|id| {
+                !id.is_empty()
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    && catalog.iter().any(|entry| entry["id"].as_str() == Some(id))
+            });
+            if !allowed {
+                return Err(AppError::validation("Unknown built-in video loop"));
+            }
+            let relative = Path::new("assets/loops").join(name);
+            let bundled = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join(&relative)));
+            let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(&relative);
+            return bundled
+                .into_iter()
+                .chain([source])
+                .find(|p| p.is_file())
+                .ok_or_else(|| {
+                    AppError::new("loop_missing", format!("Missing built-in video: {name}"))
+                })
+                .and_then(Self::file);
+        }
+        if path.starts_with("https://") || path.starts_with("http://") {
+            Self::url(path)
+        } else {
+            Self::file(path)
+        }
+    }
+
     fn validate(&self) -> Result<(), AppError> {
         match self {
             Self::File(path) => {
@@ -149,6 +195,8 @@ pub struct VideoInfo {
     pub height: u32,
     pub duration_ms: u64,
     pub source_frame_rate: FrameRate,
+    /// Only present when stream metadata proves an integral, CFR clip period.
+    pub loop_period: Option<u64>,
 }
 
 /// CPU staging representation for the renderer's R8Unorm Y and Rg8Unorm UV
@@ -365,10 +413,58 @@ impl FfmpegSidecar {
         &self.ffprobe
     }
 
+    /// Small fixed-size local posters with a deadline and the same bounded pipe as ffprobe.
+    pub fn poster_jpeg(&self, source: &VideoSource) -> Result<Vec<u8>, AppError> {
+        let VideoSource::File(path) = source else {
+            return Err(AppError::validation(
+                "Only local clips can request a poster",
+            ));
+        };
+        source.validate()?;
+        let mut cmd = cli_command(&self.ffmpeg);
+        cmd.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
+        .arg(path)
+        .args([
+            "-map",
+            "0:v:0",
+            "-an",
+            "-sn",
+            "-dn",
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=224:126:force_original_aspect_ratio=increase,crop=224:126",
+            "-threads:v",
+            "1",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            "5",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped());
+        let (status, jpeg, stderr) = bounded_output(cmd, Duration::from_secs(10))?;
+        if !status.success() || !jpeg.starts_with(&[0xff, 0xd8]) || !jpeg.ends_with(&[0xff, 0xd9]) {
+            return Err(AppError::new("video_poster", bounded_message(&stderr)));
+        }
+        Ok(jpeg)
+    }
+
     pub fn probe(&self, source: &VideoSource) -> Result<VideoInfo, AppError> {
         source.validate()?;
         let mut command = cli_command(&self.ffprobe);
-        command.args(["-v", "error", "-rw_timeout", "10000000", "-protocol_whitelist", source.protocols(), "-select_streams", "v:0", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate,r_frame_rate,duration", "-of", "json", "-i"])
+        command.args(["-v", "error", "-rw_timeout", "10000000", "-protocol_whitelist", source.protocols(), "-select_streams", "v:0", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate,r_frame_rate,duration,nb_frames:stream_side_data=rotation", "-of", "json", "-i"])
             .arg(source.argument())
             .stdin(Stdio::null()).stderr(Stdio::piped()).stdout(Stdio::piped());
         let (status, stdout, stderr) = bounded_output(command, Duration::from_secs(20))?;
@@ -390,8 +486,18 @@ fn parse_probe(bytes: &[u8]) -> Result<VideoInfo, AppError> {
         .iter()
         .find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("video"))
         .ok_or_else(|| AppError::new("video_stream", "input contains no video stream"))?;
-    let width = json_u32(stream.get("width"), "video width")?;
-    let height = json_u32(stream.get("height"), "video height")?;
+    let mut width = json_u32(stream.get("width"), "video width")?;
+    let mut height = json_u32(stream.get("height"), "video height")?;
+    // FFmpeg auto-rotates phone footage before producing the raw NV12 planes.
+    if stream["side_data_list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v["rotation"].as_i64())
+        .any(|degrees| degrees.rem_euclid(180) == 90)
+    {
+        std::mem::swap(&mut width, &mut height);
+    }
     plane_uv_len(width, height)?;
     let rate = stream
         .get("avg_frame_rate")
@@ -426,7 +532,21 @@ fn parse_probe(bytes: &[u8]) -> Result<VideoInfo, AppError> {
             "video duration is outside supported range",
         ));
     }
+    let loop_period = stream
+        .get("nb_frames")
+        .and_then(Value::as_str)
+        .and_then(|n| n.parse::<u64>().ok())
+        .filter(|n| {
+            *n > 0
+                && stream.get("r_frame_rate") == stream.get("avg_frame_rate")
+                && stream_duration.is_some_and(|seconds| {
+                    let frames = seconds * f64::from(source_frame_rate.numerator)
+                        / f64::from(source_frame_rate.denominator);
+                    (frames - *n as f64).abs() < 0.001
+                })
+        });
     let info = VideoInfo {
+        loop_period,
         width,
         height,
         duration_ms: duration_ms as u64,
@@ -492,10 +612,28 @@ impl ExportDecoder {
         output_rate: FrameRate,
         duration_ms: u64,
     ) -> Result<Self, AppError> {
-        let mut decoder = Self::open(sidecar, source, output_rate, duration_ms)?;
-        decoder.looped = true;
-        decoder.start_raw(0)?;
-        Ok(decoder)
+        let info = sidecar.probe(&source)?;
+        Self::with_info(sidecar, source, info, output_rate, duration_ms, true)
+    }
+
+    /// Keep the source-rate timeline used by PreviewDecoder. Padding the
+    /// pull-based decoder budget by one sample covers fractional last frames.
+    pub fn open_scene_loop(
+        sidecar: FfmpegSidecar,
+        source: VideoSource,
+        duration_ms: u64,
+    ) -> Result<Self, AppError> {
+        let info = sidecar.probe(&source)?;
+        let rate = info.source_frame_rate;
+        let sample_ms = (1000 * u64::from(rate.denominator)).div_ceil(u64::from(rate.numerator));
+        Self::with_info(
+            sidecar,
+            source,
+            info,
+            rate,
+            duration_ms.saturating_add(sample_ms),
+            true,
+        )
     }
 
     pub fn open(
@@ -515,6 +653,17 @@ impl ExportDecoder {
         output_rate: FrameRate,
         duration_ms: u64,
     ) -> Result<Self, AppError> {
+        Self::with_info(sidecar, source, info, output_rate, duration_ms, false)
+    }
+
+    fn with_info(
+        sidecar: FfmpegSidecar,
+        source: VideoSource,
+        info: VideoInfo,
+        output_rate: FrameRate,
+        duration_ms: u64,
+        looped: bool,
+    ) -> Result<Self, AppError> {
         source.validate()?;
         validate_info(&info)?;
         FrameRate::new(output_rate.numerator, output_rate.denominator)?;
@@ -529,7 +678,7 @@ impl ExportDecoder {
             frame_count,
             next_index: 0,
             hardware,
-            looped: false,
+            looped,
             raw: None,
             ring: Nv12FrameRing::new(),
         };
@@ -644,8 +793,7 @@ impl ExportDecoder {
         self.raw = Some(RawDecoder::spawn(
             &self.sidecar,
             &self.source,
-            self.info.width,
-            self.info.height,
+            &self.info,
             self.output_rate,
             Some(self.frame_count),
             first_index,
@@ -894,6 +1042,16 @@ fn preview_worker(
     let mut raw: Option<RawDecoder> = None;
     let mut next_index = 0;
     let mut process_generation = 0;
+    // A far scrub into a short CFR clip should discard at most one clip,
+    // not e.g. 12,000 frames. Ring keys remain absolute across boundaries.
+    // Never apply a rounded duration modulo to VFR sources.
+    let decode_start = |n| {
+        if looped {
+            info.loop_period.map_or(n, |period| n % period)
+        } else {
+            n
+        }
+    };
     let mut hardware = cfg!(windows);
     while !shared.stop.load(Ordering::Acquire) {
         let request = {
@@ -938,11 +1096,10 @@ fn preview_worker(
             match RawDecoder::spawn(
                 &sidecar,
                 &source,
-                info.width,
-                info.height,
+                &info,
                 rate,
                 None,
-                index,
+                decode_start(index),
                 looped,
                 hardware,
             ) {
@@ -1031,11 +1188,10 @@ fn preview_worker(
                     match RawDecoder::spawn(
                         &sidecar,
                         &source,
-                        info.width,
-                        info.height,
+                        &info,
                         rate,
                         None,
-                        next_index,
+                        decode_start(next_index),
                         looped,
                         false,
                     ) {
@@ -1121,7 +1277,8 @@ fn base_ffmpeg(
     // -stream_loop is an input option and makes a looped background generate
     // the first frame continuously after EOF without a renderer-side pause.
     if looped {
-        command.arg("-stream_loop").arg("-1");
+        // Only decode the selected video. The project's song is mixed separately.
+        command.args(["-stream_loop", "-1", "-an", "-sn", "-dn"]);
     }
     command.arg("-i").arg(source.argument());
     command.args(["-map", "0:v:0"]);
@@ -1167,8 +1324,7 @@ impl RawDecoder {
     fn spawn(
         sidecar: &FfmpegSidecar,
         source: &VideoSource,
-        _width: u32,
-        _height: u32,
+        info: &VideoInfo,
         rate: FrameRate,
         frame_count: Option<u64>,
         first_index: u64,
@@ -1180,6 +1336,16 @@ impl RawDecoder {
         if hardware {
             filters.push("hwdownload".to_owned());
             filters.push("format=nv12".to_owned());
+        }
+        if looped && info.loop_period.is_some() {
+            // The demuxer adds *container* duration at each wrap. Even muted AAC
+            // priming can insert a duplicate frame every few cycles. For a known
+            // CFR clip count displayed frames instead; VFR retains its real PTS.
+            let source_rate = info.source_frame_rate;
+            filters.push(format!(
+                "settb=expr={}/{},setpts=N",
+                source_rate.denominator, source_rate.numerator
+            ));
         }
         filters.push(format!(
             "fps=fps={}:start_time=0:round=near",

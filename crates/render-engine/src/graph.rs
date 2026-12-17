@@ -38,6 +38,27 @@ pub const PASS_GRAPH: [PassKind; 8] = [
     PassKind::Output,
 ];
 
+/// The two reserved video slots follow composition time, independent of trimmed layers.
+pub const LOOP_OVERLAY: &str = "loop-overlay";
+
+/// Extents relative to the output frame. Both media passes use the real
+/// render-target aspect (including portrait/FIT), not the source composition.
+pub fn loop_extents(
+    clip: &project_schema::LoopVideo,
+    source: (u32, u32),
+    target: (u32, u32),
+) -> [f32; 2] {
+    let ratio =
+        (source.0 as f32 / source.1.max(1) as f32) / (target.0 as f32 / target.1.max(1) as f32);
+    let inverse = ratio.recip();
+    let [x, y] = match clip.fit {
+        project_schema::VideoFit::Cover => [ratio.max(1.0), inverse.max(1.0)],
+        project_schema::VideoFit::Contain => [ratio.min(1.0), inverse.min(1.0)],
+        project_schema::VideoFit::Stretch => [1.0; 2],
+    };
+    [x * clip.scale, y * clip.scale]
+}
+
 /// The blend state applied to a layer draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerBlend {
@@ -87,6 +108,8 @@ pub struct FramePlan {
     pub globals: GlobalUniforms,
     pub scene_fx: Option<project_schema::SceneFx>,
     pub background_cover: bool,
+    pub loop_background: Option<project_schema::LoopVideo>,
+    pub loop_overlay: Option<project_schema::LoopVideo>,
     pub center_image: Option<project_schema::CenterImage>,
     /// Fast attack and exponential release, sampled from the immutable audio table.
     pub scene_pulse: f32,
@@ -345,6 +368,8 @@ fn build_at(
         text_time_ms: time_ms,
         scene_fx: project.scene_fx.clone(),
         background_cover: project.quick_metadata.background_cover,
+        loop_background: meta.active_loop_background().cloned(),
+        loop_overlay: meta.active_loop_overlay().cloned(),
         center_image: project.quick_metadata.center_image.clone(),
         scene_pulse: globals.beat.onset.clamp(0.0, 1.0),
         composition_progress: (time_ms / f64::from(main.duration_ms.max(1))).clamp(0.0, 1.0) as f32,
@@ -463,6 +488,83 @@ mod tests {
         project.compositions = vec![main, pre];
         project.main_composition_id = "main".to_owned();
         project
+    }
+
+    #[test]
+    fn loop_slots_survive_project_save_and_reveal_the_previous_photo_when_hidden(
+    ) -> Result<(), AppError> {
+        use project_schema::{LoopVideo, VideoFit};
+        let mut project = Project::default();
+        let photo = "builtin-scene://aurora-lake.webp";
+        project.quick_metadata.background_media = Some(photo.to_owned());
+        let old = project
+            .to_json()?
+            .replace("\"loopBackground\": null,", "")
+            .replace("\"loopOverlay\": null,", "");
+        assert_eq!(Project::from_json(&old)?, project);
+        let clip = LoopVideo {
+            source: "builtin-loop://aurora-drift.mp4".into(),
+            enabled: true,
+            fit: VideoFit::Cover,
+            scale: 1.0,
+            opacity: 0.75,
+            blend_mode: BlendMode::Screen,
+        };
+        let landscape = (1920, 1080);
+        let portrait = (1080, 1920);
+        let cover = loop_extents(&clip, landscape, portrait);
+        assert_eq!(cover[1], 1.);
+        assert!((cover[0] - 256. / 81.).abs() < 0.0001);
+        let contain = LoopVideo {
+            fit: VideoFit::Contain,
+            scale: 0.5,
+            ..clip.clone()
+        };
+        let inset = loop_extents(&contain, landscape, portrait);
+        assert_eq!(inset[0], 0.5);
+        assert!((inset[1] - 0.5 * 81. / 256.).abs() < 0.0001);
+        assert_eq!(
+            loop_extents(
+                &LoopVideo {
+                    fit: VideoFit::Stretch,
+                    ..clip.clone()
+                },
+                portrait,
+                landscape
+            ),
+            [1.; 2]
+        );
+        project.quick_metadata.loop_background = Some(clip.clone());
+        project.quick_metadata.loop_overlay = Some(contain.clone());
+        let mut reloaded = Project::from_json(&project.to_json()?)?;
+        assert_eq!(
+            reloaded.quick_metadata.active_background_path(),
+            Some(clip.source.as_str())
+        );
+        let plan = build_frame_plan(&reloaded, 10_000, GlobalUniforms::default())?;
+        assert_eq!(plan.loop_background, Some(clip));
+        assert_eq!(plan.loop_overlay, Some(contain));
+        reloaded
+            .quick_metadata
+            .loop_background
+            .as_mut()
+            .unwrap()
+            .enabled = false;
+        reloaded
+            .quick_metadata
+            .loop_overlay
+            .as_mut()
+            .unwrap()
+            .opacity = 0.;
+        assert_eq!(
+            reloaded.quick_metadata.active_background_path(),
+            Some(photo)
+        );
+        let plan = build_frame_plan(&reloaded, 0, GlobalUniforms::default())?;
+        assert!(plan.loop_background.is_none() && plan.loop_overlay.is_none());
+        reloaded.quick_metadata.loop_overlay.as_mut().unwrap().scale = 0.;
+        assert!(reloaded.validate().is_err());
+        Ok(())
     }
 
     #[test]

@@ -127,6 +127,8 @@ fn binding_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_preview_fps,
             preview_status::watch_preview,
             file_picker::choose_scene_image,
+            file_picker::choose_loop_video,
+            file_picker::loop_video_poster,
             file_picker::choose_audio_file,
             file_picker::choose_font_file,
             file_picker::choose_export_file,

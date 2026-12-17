@@ -2,6 +2,7 @@ import {useEffect, useRef} from 'react'
 import {create} from 'zustand'
 import files from '../../../assets/backgrounds/gallery.txt?raw'
 import {publish, useEditor} from './stores/editor'
+import {builtins, useLoopShelf, type Clip} from './loopLibrary'
 
 const PREFIX = 'builtin-scene://'
 const previews = import.meta.glob<string>('../../../assets/backgrounds/*.webp', {
@@ -78,19 +79,32 @@ export function previewUrl(source: string|null|undefined) {
   return gallery.find(image=>image.id===source)?.thumbnail
     ?? (/^https?:\/\//i.test(source) && /\.(png|webp|jpe?g)(?:[?#].*)?$/i.test(source) ? source : undefined)
 }
+// Design preview only. In the desktop app the native renderer owns the
+// playhead, so a second browser video player must not run alongside it.
+function DesignLoop({clip, overlay = false}: {clip: Clip; overlay?: boolean}) {
+  const local = useLoopShelf(s => s.recent.find(c => c.source === clip.source)?.poster)
+  const poster = builtins.find(c => c.source === clip.source)?.poster ?? local
+  if (!poster) return null
+  return <img className="loop-design-poster" alt={overlay ? 'Video phủ' : 'Video nền'} src={poster}
+    style={{objectFit:clip.fit === 'stretch' ? 'fill' : clip.fit, opacity:clip.opacity ?? 1,
+      transform:'scale(' + (clip.scale ?? 1) + ')', mixBlendMode:clip.blendMode === 'add' ? 'plus-lighter' : clip.blendMode}}/>
+}
 export function DesignSceneImages() {
+  const video = useEditor(s=>s.project?.quickMetadata.loopBackground)
+  const overlay = useEditor(s=>s.project?.quickMetadata.loopOverlay)
   const background = useEditor(s=>s.project?.quickMetadata.backgroundMedia)
   const cover = useEditor(s=>s.project?.quickMetadata.backgroundCover)
   const center = useEditor(s=>s.project?.quickMetadata.centerImage)
   const size = useSizePreview(s=>s.value) ?? center?.sizePercent ?? DEFAULT_CENTER_SIZE
   const full = previewUrl(background)
   const inset = previewUrl(center?.source)
-  if (!full && !inset) return null
+  if (!full && !inset && !video?.enabled && !overlay?.enabled) return null
   return <div className="scene-photo-design">
-    {full && <img className="scene-photo-full" style={{objectFit:cover ? 'cover' : 'fill'}} src={full}
+    {video?.enabled ? <DesignLoop clip={video}/> : full && <img className="scene-photo-full" style={{objectFit:cover ? 'cover' : 'fill'}} src={full}
       alt="Nền lớn trong bản xem trước" referrerPolicy="no-referrer"/>}
     {inset && center && <div className={`scene-photo-tile ${center.shape}`} style={{width:`${size}cqmin`}}><img src={inset}
       alt="Ảnh giữa trong bản xem trước" referrerPolicy="no-referrer"/></div>}
+    {overlay?.enabled && <DesignLoop clip={overlay} overlay/>}
   </div>
 }
 

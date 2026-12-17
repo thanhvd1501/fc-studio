@@ -64,6 +64,7 @@
     "resources": {
       "../../../assets/shaders/": "assets/shaders/",
       "../../../assets/backgrounds/": "assets/backgrounds/",
+      "../../../assets/loops/": "assets/loops/",
       "../../../assets/presets/": "assets/presets/"
     }
   }

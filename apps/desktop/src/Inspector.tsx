@@ -10,6 +10,7 @@ import {
 import { addLayer, useEditor } from './stores/editor'
 import { useLayerSelection } from './stores/workspace'
 import { ClipControls, SceneSettings, selectMaster } from './SceneControls'
+import { VideoLoops } from './VideoLoops'
 import masters from '../../../assets/presets/masters.json'
 import packs from '../../../assets/presets/studio.json'
 import shader from '../../../assets/shaders/layer.wgsl?raw'
@@ -386,11 +387,13 @@ export const Inspector = memo(function Inspector() {
       {typeof p === 'object' && tab === 1 && <Layers p={p} />}
       {typeof p === 'object' && tab === 2 && (
         <>
+          <VideoLoops />
           <ClipControls quick={false} />
           <ClipControls quick />
           <h4>AI · DirectML</h4>
           <button
-            disabled={busy || !isTauri() || !p.quickMetadata.backgroundMedia}
+            disabled={busy || !isTauri() || !p.quickMetadata.backgroundMedia || !!p.quickMetadata.loopBackground?.enabled}
+            title={p.quickMetadata.loopBackground?.enabled ? 'Ẩn video nền để tạo chiều sâu từ ảnh nền.' : undefined}
             onClick={() => void analyze(true)}
           >
             Tạo chiều sâu 3D

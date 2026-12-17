@@ -37,7 +37,30 @@ export function AudioLibrary() {
       return
     }
     setMessage('Đang nạp…')
-    try { const r=await commands.editorAudio(path);if(r.status==='error')throw Error(r.error.message);const [duration,lrc,peaks]=r.data;markAudioLoaded(path);waveform.peaks=peaks;waveform.duration=duration;setTracks(t=>[...t.filter(t=>t.source!==path),{source:path,duration,lrc}]);useEditor.getState().edit(p=>{p.audioSettings.track=path;const c=p.compositions.find(c=>c.id===p.mainCompositionId);if(c)c.durationMs=Math.max(c.durationMs,duration)});setMessage('Đã nạp') }catch(e){setMessage(String(e))}
+    try {
+      const r = await commands.editorAudio(path)
+      if (r.status === 'error') throw Error(r.error.message)
+      const [duration, lrc, peaks] = r.data
+      const previous = waveform.duration
+      markAudioLoaded(path)
+      waveform.peaks = peaks
+      waveform.duration = duration
+      setTracks(t => [...t.filter(t => t.source !== path), { source: path, duration, lrc }])
+      useEditor.getState().edit(p => {
+        const c = p.compositions.find(c => c.id === p.mainCompositionId)
+        // A loop follows the song even when a shorter one replaces it. Never
+        // truncate manually timed footage, transitions or lyrics.
+        if (c) {
+          const followsSong = p.audioSettings.track && c.durationMs === previous &&
+            !c.layers.length && !c.preCompositionIds.length && !p.transitions.length && !p.lyricDocument.lines.length
+          c.durationMs = followsSong ? duration : Math.max(c.durationMs, duration)
+        }
+        p.audioSettings.track = path
+      })
+      setMessage('Đã nạp')
+    } catch (e) {
+      setMessage(String(e))
+    }
   }
   useEffect(()=>{if(!isTauri())return;let active=true;let stop:(()=>void)|undefined;void getCurrentWebview().onDragDropEvent(e=>{if(e.payload.type==='drop'){const paths=e.payload.paths;void (async()=>{for(const path of paths)if(/\.(mp3|wave?|flac|ogg)$/i.test(path))await load(path)})()}}).then(fn=>{if(active)stop=fn;else fn()});return()=>{active=false;stop?.()}},[])
   return <div className="audio-library">

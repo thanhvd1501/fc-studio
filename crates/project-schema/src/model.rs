@@ -126,6 +126,9 @@ fn unit() -> f32 {
 }
 impl Project {
     pub fn depth_path(&self) -> Option<&str> {
+        if self.quick_metadata.active_loop_background().is_some() {
+            return None;
+        }
         self.depth_map
             .as_ref()
             .filter(|d| Some(&d.source) == self.quick_metadata.background_media.as_ref())
@@ -148,6 +151,23 @@ impl Project {
         self.lyric_document.validate()?;
         if let Some(card) = &self.quick_metadata.title_card {
             card.validate()?;
+        }
+        for clip in [
+            &self.quick_metadata.loop_background,
+            &self.quick_metadata.loop_overlay,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if clip.source.trim().is_empty()
+                || clip.source.contains('\0')
+                || !(0.1..=4.0).contains(&clip.scale)
+                || !(0.0..=1.0).contains(&clip.opacity)
+            {
+                return Err(AppError::validation(
+                    "Invalid looping video path, scale or opacity",
+                ));
+            }
         }
         if let Some(image) = &self.quick_metadata.center_image {
             if image.source.trim().is_empty() {
@@ -478,6 +498,25 @@ impl Default for MoodPalette {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct LoopVideo {
+    pub source: String,
+    pub enabled: bool,
+    pub fit: VideoFit,
+    pub scale: f32,
+    pub opacity: f32,
+    pub blend_mode: BlendMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum VideoFit {
+    Cover,
+    Contain,
+    Stretch,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct QuickMetadata {
     pub song_title: String,
     pub artist_or_channel: String,
@@ -486,6 +525,12 @@ pub struct QuickMetadata {
     #[serde(default)]
     pub title_card: Option<TitleCard>,
     pub background_media: Option<String>,
+    /// These two optional sources follow the whole song, never a stale clip end.
+    /// Disabling the first restores the original still/video background.
+    #[serde(default)]
+    pub loop_background: Option<LoopVideo>,
+    #[serde(default)]
+    pub loop_overlay: Option<LoopVideo>,
     // Legacy image backgrounds used stretch; new explicit selections can use cover.
     #[serde(default)]
     pub background_cover: bool,
@@ -498,6 +543,24 @@ pub struct QuickMetadata {
     pub logo: Option<String>,
 }
 
+impl QuickMetadata {
+    pub fn active_loop_background(&self) -> Option<&LoopVideo> {
+        self.loop_background.as_ref().filter(|c| c.enabled)
+    }
+
+    pub fn active_loop_overlay(&self) -> Option<&LoopVideo> {
+        self.loop_overlay
+            .as_ref()
+            .filter(|c| c.enabled && c.opacity > 0.0)
+    }
+
+    pub fn active_background_path(&self) -> Option<&str> {
+        self.active_loop_background()
+            .map(|c| c.source.as_str())
+            .or(self.background_media.as_deref())
+    }
+}
+
 impl Default for QuickMetadata {
     fn default() -> Self {
         Self {
@@ -506,6 +569,8 @@ impl Default for QuickMetadata {
             title_layout: TitleLayout::Center,
             title_card: None,
             background_media: None,
+            loop_background: None,
+            loop_overlay: None,
             background_cover: false,
             preset_background: false,
             center_image: None,

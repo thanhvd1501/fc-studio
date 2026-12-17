@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react'
 import type { Icon } from './EditorUI'
 import { atmospheres, particles } from './SceneControls'
 import { previewUrl, sceneImageLabel } from './SceneImages'
+import { builtins, loopName } from './loopLibrary'
 import { waveform } from './stores/editor'
 import type { Composition_Serialize as Composition, Layer_Serialize as Layer, Project_Serialize as Project } from './types/bindings'
 import masters from '../../../assets/presets/masters.json'
@@ -44,13 +45,25 @@ export function tracksFor(p: Project, comp: Composition) {
       thumbnail: media?.startsWith('builtin-scene://') ? previewUrl(media) : undefined })
   }
   const fx = p.sceneFx, meta = p.quickMetadata
+  for (const key of ['loopOverlay', 'loopBackground'] as const) {
+    const clip = meta[key]
+    if (!clip) continue
+    const overlay = key === 'loopOverlay'
+    const name = (overlay ? 'Phủ · ' : 'Nền · ') + loopName(clip.source)
+    tracks.push({
+      key, name, tab: 'Tài sản', icon: 'film', color: overlay ? '#c99ffd' : '#5dd5ce',
+      info: 'Lặp · ' + Math.round((clip.opacity ?? 1) * 100) + '%', visible: clip.enabled,
+      spans: [{ startMs: 0, endMs: comp.durationMs, text: name }],
+      thumbnail: builtins.find(c => c.source === clip.source)?.poster,
+    })
+  }
   if (fx) {
     const master = masters.find(m => m.scene.preset === fx.preset && m.scene.visualizer === fx.visualizer)
     strip('visualizer', master?.name ?? fx.visualizer, fx.bars + ' dải phổ', '#f7b449', 'wave', 'Viz', (fx.opacity ?? 1) > 0)
   }
   const bg = meta.backgroundMedia
   strip('background', bg ? sceneImageLabel(bg) : 'Nền · ' + p.moodPalette.name,
-    bg ? 'Nền lớn' : 'Bảng màu', '#4cd5be', 'picture', 'Nhanh', true, bg ?? undefined)
+    bg ? 'Nền lớn' : 'Bảng màu', '#4cd5be', 'picture', 'Nhanh', !meta.loopBackground?.enabled, bg ?? undefined)
   if (meta.centerImage) {
     strip('center', sceneImageLabel(meta.centerImage.source), 'Ảnh giữa', '#57b3ff', 'disc', 'Nhanh', true, meta.centerImage.source)
   }

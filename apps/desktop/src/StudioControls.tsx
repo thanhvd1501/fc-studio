@@ -3,6 +3,7 @@ import { useEditor, realtime, addLayer } from './stores/editor'
 import {hasCardText} from './titleTemplates'
 import {TextStudio} from './TextStudio'
 import {SceneSettings, ClipControls, Director} from './SceneControls'
+import {VideoLoops} from './VideoLoops'
 export {MasterPreset} from './SceneControls'
 const VisualSettings = memo(SceneSettings)
 export function WorkspacePanel({tab}:{tab:string}) {
@@ -10,7 +11,7 @@ export function WorkspacePanel({tab}:{tab:string}) {
  const visualProject=useDeferredValue(p)
  if(!p)return <p>Connecting editor…</p>
  return <div className="workspace-controls"><h3>{tab}</h3>
- {tab==='Nhanh'&&<ClipControls quick/>}
+ {tab==='Nhanh'&&<><VideoLoops/><ClipControls quick/></>}
  {tab==='Nhanh'&&<SceneSettings project={p} quick/>}
  {tab==='Viz'&&<VisualSettings project={visualProject??p} quick={false}/>}
  {tab==='FX'&&<Director project={p}/>}

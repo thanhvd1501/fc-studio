@@ -956,6 +956,7 @@ version = "0.1.0"
 dependencies = [
  "ai-pipeline",
  "audio-engine",
+ "base64 0.22.1",
  "pollster",
  "project-schema",
  "raw-window-handle",

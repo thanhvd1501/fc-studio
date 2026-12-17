@@ -8,6 +8,7 @@ import transitions from '../../../assets/presets/transitions.json'
 import {useEditor, realtime} from './stores/editor'
 import {Icon} from './EditorUI'
 import {CenterImageSize, DEFAULT_CENTER_SIZE, SceneImageGallery, sceneImageLabel} from './SceneImages'
+import {applyLoop, isLocalVideo} from './loopLibrary'
 import {commands, type CenterImageShape} from './types/bindings'
 import type {Atmosphere, SceneFx_Serialize as Scene, TransitionStyle, TitleLayout, Project_Serialize as Project} from './types/bindings'
 
@@ -78,8 +79,8 @@ const MasterCard = memo(function MasterCard({index, active}: {index: number, act
 
 const MasterGallery = memo(function MasterGallery({activeId}: {activeId: string | undefined}) {
   return <>
-    <h4 id="master-gallery-heading">Master Presets</h4>
-    <div className="scene-grid master-gallery" role="group" aria-labelledby="master-gallery-heading">
+    <h4>Master Presets</h4>
+    <div className="scene-grid master-gallery" role="group" aria-label="Xem trước các mẫu phổ">
       {masters.map((m,i) => <MasterCard key={m.scene.preset} index={i} active={activeId === m.scene.preset}/>)}
     </div>
   </>
@@ -119,7 +120,7 @@ export function SceneSettings({project:p,quick}: {project:Project,quick:boolean}
 }
 
 const isImage=(path:string)=>/\.(png|webp|jpe?g)(?:[?#].*)?$/i.test(path)
-const isVideo=(path:string)=>/\.(mp4|mov|webm|mkv)(?:[?#].*)?$/i.test(path)
+const isVideo=(path:string)=>/\.(mp4|mov|webm|mkv|m4v|avi)(?:[?#].*)?$/i.test(path)
 const useBackgroundLibrary = create<{paths:string[], remember:(path:string)=>void}>(set=>({
   paths:[], remember:path=>set(state=>({paths:[path,...state.paths.filter(x=>x!==path)]}))
 }))
@@ -137,6 +138,7 @@ export function ClipControls({quick}: {quick:boolean}) {
   const [message, setMessage] = useState('')
   const library = useBackgroundLibrary(s => s.paths)
   const background = useEditor(s => s.project?.quickMetadata.backgroundMedia)
+  const looping = useEditor(s => s.project?.quickMetadata.loopBackground?.enabled)
   const center = useEditor(s => s.project?.quickMetadata.centerImage)
   const source = sourceDraft ?? background ?? ''
   const centerSource = centerDraft ?? center?.source ?? ''
@@ -149,11 +151,13 @@ export function ClipControls({quick}: {quick:boolean}) {
       return
     }
     setMessage('')
-    if (isVideo(path)) useBackgroundLibrary.getState().remember(path)
     if (role === 'background') setSourceDraft(null)
+    if (role === 'background' && isLocalVideo(path)) return applyLoop('loopBackground', path)
+    if (isVideo(path)) useBackgroundLibrary.getState().remember(path)
     if (role === 'center') setCenterDraft(null)
     edit(p => {
       if (role === 'background') {
+        if (p.quickMetadata.loopBackground) p.quickMetadata.loopBackground.enabled = false
         p.quickMetadata.backgroundMedia = path
         p.quickMetadata.backgroundCover = isImage(path)
         p.quickMetadata.presetBackground = false
@@ -228,7 +232,7 @@ export function ClipControls({quick}: {quick:boolean}) {
         {!quick&&<><button onClick={()=>apply(source,'overlay')}>+ Lớp phủ</button><button onClick={()=>apply(source,'intro')}>+ Video giới thiệu</button></>}
         {background && <button onClick={()=>clear('background')}>Gỡ nền lớn</button>}
       </div>
-      {background && <small title={background}>{sceneImageLabel(background)}</small>}
+      {background && <small title={background}>{looping ? 'Nền khi ẩn video: ' : ''}{sceneImageLabel(background)}</small>}
       {library.length>0&&<label>Thư viện nền lặp<select value={background??''} onChange={e=>apply(e.target.value,'background')}><option value="" disabled>Chọn video</option>{library.map(path=><option key={path}>{path}</option>)}</select></label>}
     </div>
     {quick && <>
@@ -250,7 +254,7 @@ export function ClipControls({quick}: {quick:boolean}) {
         <CenterImageSize key={center?.source}/>
       </div>
       <SceneImageGallery target={galleryTarget} setTarget={setGalleryTarget}
-        active={galleryTarget==='background' ? background : center?.source} onSelect={id=>apply(id,galleryTarget)}/>
+        active={galleryTarget==='background' ? (looping ? null : background) : center?.source} onSelect={id=>apply(id,galleryTarget)}/>
     </>}
     {message && <p role="alert">{message}</p>}
   </section>

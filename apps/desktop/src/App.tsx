@@ -103,7 +103,10 @@ function App() {
   const frameRate = useEditor(s => s.project?.exportConfig.fps)
   const resolution = useEditor(s => s.project?.exportConfig.resolution)
   const hasText = useEditor(s => Boolean(s.project && (hasCardText(s.project.quickMetadata) || s.project.lyricDocument.lines.length)))
-  const hasSceneImages = useEditor(s => Boolean(s.project?.quickMetadata.backgroundMedia || s.project?.quickMetadata.centerImage))
+  const hasSceneImages = useEditor(s => {
+    const m = s.project?.quickMetadata
+    return Boolean(m?.backgroundMedia || m?.centerImage || m?.loopBackground?.enabled || m?.loopOverlay?.enabled)
+  })
   const composition = useEditor(s => s.project?.compositions.find(c => c.id === s.project?.mainCompositionId))
   const zoneRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -234,7 +237,7 @@ function App() {
       <div className="top-actions"><HistoryButtons/><button className="icon-button" aria-label="Project options"><Icon name="dots"/></button><ExportQueue/></div>
     </header>
     <aside className="left-panel panel-surface" style={{ gridColumn: 1, gridRow: 2 }}>
-      <div hidden={!['Nhanh', 'Âm thanh'].includes(tab)}><AudioLibrary/></div>{tab === 'EQ' ? <EqStudio/> : tab === 'Nhanh' ? <details className="quick-settings" open><summary>Ảnh nền · Thiết lập nhanh</summary><WorkspacePanel tab={tab}/></details> : tab !== 'Âm thanh' && <WorkspacePanel tab={tab}/>}
+      <div hidden={!['Nhanh', 'Âm thanh'].includes(tab)}><AudioLibrary/></div>{tab === 'EQ' ? <EqStudio/> : tab === 'Nhanh' ? <details className="quick-settings" open><summary>Video lặp · Ảnh nền · Thiết lập nhanh</summary><WorkspacePanel tab={tab}/></details> : tab !== 'Âm thanh' && <WorkspacePanel tab={tab}/>}
     </aside>
     <button className="resize-handle vertical" style={{ gridColumn: 2, gridRow: 2 }} aria-label="Resize project panel" onPointerDown={(e) => resizeStart('left', e)}/>
     <section className="center-stage" style={{ gridColumn: 3, gridRow: 2 }}>

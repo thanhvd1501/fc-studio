@@ -10,6 +10,10 @@ export const commands = {
 	watchPreview: (events: Channel<PreviewState>, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("watch_preview", { events }, options)),
 	/**  Pick an image path without copying the asset or granting WebView filesystem access. */
 	chooseSceneImage: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_scene_image", undefined, options)),
+	/**  Validate the first video stream off the UI thread before replacing any choice. */
+	chooseLoopVideo: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_loop_video", undefined, options)),
+	/**  A small static poster only. Never stream decoded video through the WebView. */
+	loopVideoPoster: (path: string, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("loop_video_poster", { path }, options)),
 	/**  Pick a local track; cancellation never replaces the current audio. */
 	chooseAudioFile: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_audio_file", undefined, options)),
 	chooseFontFile: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_font_file", undefined, options)),
@@ -255,6 +259,15 @@ export type Layer_Serialize = {
 	audioBindings: AudioBinding_Serialize[],
 };
 
+export type LoopVideo = {
+	source: string,
+	enabled: boolean,
+	fit: VideoFit,
+	scale: number | null,
+	opacity: number | null,
+	blendMode: BlendMode,
+};
+
 export type LyricAnimation = "none" | "fade" | "slide" | "scale" | "typewriter" | "wave" | "glow";
 
 export type LyricAnimationConfig = {
@@ -361,6 +374,12 @@ export type QuickMetadata_Deserialize = {
 	/**  None preserves the pre-card title fallback on older projects. */
 	titleCard?: TitleCard | null,
 	backgroundMedia?: string | null,
+	/**
+	 *  These two optional sources follow the whole song, never a stale clip end.
+	 *  Disabling the first restores the original still/video background.
+	 */
+	loopBackground?: LoopVideo | null,
+	loopOverlay?: LoopVideo | null,
 	backgroundCover?: boolean,
 	/**
 	 *  Only backgrounds supplied by a master follow subsequent preset changes.
@@ -378,6 +397,12 @@ export type QuickMetadata_Serialize = {
 	/**  None preserves the pre-card title fallback on older projects. */
 	titleCard: TitleCard | null,
 	backgroundMedia: string | null,
+	/**
+	 *  These two optional sources follow the whole song, never a stale clip end.
+	 *  Disabling the first restores the original still/video background.
+	 */
+	loopBackground: LoopVideo | null,
+	loopOverlay: LoopVideo | null,
 	backgroundCover: boolean,
 	/**
 	 *  Only backgrounds supplied by a master follow subsequent preset changes.
@@ -543,6 +568,8 @@ export type TransitionStyle = {
 };
 
 export type VideoCodec = "h264" | "hevc" | "proRes";
+
+export type VideoFit = "cover" | "contain" | "stretch";
 
 /**
  *  Logical viewport bounds received from the transparent desktop frontend.

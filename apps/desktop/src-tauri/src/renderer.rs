@@ -257,7 +257,7 @@ mod windows_renderer {
                 }
 
                 let mut plan = session.preview_plan_at(key, eq.as_deref()).map_err(|e| e.message)?;
-                let background = session.project.quick_metadata.background_media.clone();
+                let background = session.project.quick_metadata.active_background_path().map(str::to_owned);
                 let depth = session.project.depth_path().map(str::to_owned);
                 let shader = session.project.layer_shader.clone();
                 drop(session);

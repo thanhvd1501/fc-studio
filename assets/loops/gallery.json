@@ -1,0 +1,12 @@
+[
+  {"id": "aurora-drift", "name": "Cực quang trôi", "mood": "Ambient · Chill"},
+  {"id": "moonlit-bay", "name": "Vịnh trăng", "mood": "Lo-fi · Cinematic"},
+  {"id": "alpine-dawn", "name": "Bình minh trên núi", "mood": "Chill · Acoustic"},
+  {"id": "after-rain", "name": "Mưa đêm qua kính", "mood": "Ambient · Jazz"},
+  {"id": "solar-drive", "name": "Xa lộ hoàng hôn", "mood": "Synthwave · Retro"},
+  {"id": "chrome-orbit", "name": "Quỹ đạo crôm", "mood": "Techno · House"},
+  {"id": "crystal-bloom", "name": "Hoa pha lê", "mood": "Dream pop"},
+  {"id": "kinetic-blocks", "name": "Khối chuyển động", "mood": "Electro"},
+  {"id": "ember-veil", "name": "Màn tro lửa", "mood": "Cinematic · Trap"},
+  {"id": "ultraviolet-tide", "name": "Thủy triều tím", "mood": "Trance · Future bass"}
+]

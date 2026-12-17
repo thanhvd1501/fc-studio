@@ -44,9 +44,12 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
 
     if params.options.x == 1.0 {
         // NV12 video: the UV plane is half resolution and interleaved U/V.
-        let y_sample = textureSample(source_texture, linear_sampler, uv).r;
-        let uv_sample = textureSample(auxiliary, linear_sampler, uv).rg;
-        color = nv12_to_linear(y_sample, uv_sample);
+        let video_uv = (uv - 0.5) / max(params.transform.xy, vec2<f32>(0.001)) + 0.5;
+        let y_sample = textureSample(source_texture, linear_sampler, video_uv).r;
+        let uv_sample = textureSample(auxiliary, linear_sampler, video_uv).rg;
+        let inside = all(video_uv >= vec2<f32>(0.0)) && all(video_uv <= vec2<f32>(1.0));
+        let alpha = select(0.0, params.transform.z, inside);
+        color = mix(globals.palette_background.rgb, nv12_to_linear(y_sample, uv_sample), alpha);
     } else if params.options.x == 2.0 {
         // Depth parallax: sample the field twice with an offset driven by the
         // pointer-free parallax amount, then shade by the height difference.

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { addLayer, connectEditor, realtime, transport, togglePlayback, useEditor, publish, waveform } from './stores/editor'
 import { useLayerSelection, useWorkspaceStore } from './stores/workspace'
 import { Icon } from './EditorUI'
+import { useLoopShelf } from './loopLibrary'
 import { TransportControls } from './TransportControls'
 import { ROW, RULER, tracksFor, timecode, type Track } from './timelineTracks'
 import { drawClock, drawTracks, maxPan, panMs, type ClipDrag } from './timelineCanvas'
@@ -80,13 +81,18 @@ function Eye({ row, project }: { row: Track; project: Project }) {
     opacity: 1, particles: 'stardust', atmosphere: 'horizon',
   })
   const { layer, key, visible, name } = row
-  if (!layer && !(key === 'title' && project.quickMetadata.titleCard) &&
+  if (!layer && key !== 'loopBackground' && key !== 'loopOverlay' && !(key === 'title' && project.quickMetadata.titleCard) &&
       !(fx && ['visualizer', 'lights', 'particles', 'atmosphere'].includes(key))) {
     return <span className="mc-fixed" title="Thành phần của dự án"><Icon name="layers" size={14}/></span>
   }
   function toggle() {
     if (layer) return editLayer(layer.id, l => { l.visible = !l.visible })
     edit(p => {
+      if (key === 'loopBackground' || key === 'loopOverlay') {
+        const clip = p.quickMetadata[key]
+        if (clip) clip.enabled = !visible
+        return
+      }
       if (key === 'title' && p.quickMetadata.titleCard) p.quickMetadata.titleCard.enabled = !visible
       const s = p.sceneFx
       if (!s) return
@@ -161,7 +167,13 @@ export function Timeline({ openTab, showInspector }: { openTab: (tab: string) =>
   }
   function choose(row: Track) {
     if (row.layer) inspect(row.layer.id)
-    else if (row.tab) { setScene(row.key); openTab(row.tab) }
+    else if (row.key === 'loopBackground' || row.key === 'loopOverlay') {
+      useLoopShelf.setState({ slot: row.key })
+      useLayerSelection.setState({ tab: 2 })
+      showInspector()
+      setScene(row.key)
+      requestAnimationFrame(() => document.querySelector('.inspector-body')?.scrollTo({ top: 0 }))
+    } else if (row.tab) { setScene(row.key); openTab(row.tab) }
   }
   function add() {
     addLayer()

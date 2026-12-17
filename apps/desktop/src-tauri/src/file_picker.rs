@@ -3,6 +3,7 @@ use project_schema::AppError;
 #[derive(Clone, Copy)]
 enum MediaKind {
     Image,
+    LoopVideo,
     Audio,
     Font,
     Export,
@@ -12,6 +13,7 @@ impl MediaKind {
     fn error(self, message: impl Into<String>) -> AppError {
         let code = match self {
             Self::Image => "image_dialog",
+            Self::LoopVideo => "video_dialog",
             Self::Audio => "audio_dialog",
             Self::Font => "font_dialog",
             Self::Export => "export_dialog",
@@ -19,7 +21,6 @@ impl MediaKind {
         AppError::new(code, message.into())
     }
 
-    #[cfg(any(windows, test))]
     fn validate(self, path: &str) -> Result<(), AppError> {
         let extension = std::path::Path::new(path)
             .extension()
@@ -27,6 +28,10 @@ impl MediaKind {
             .unwrap_or_default()
             .to_ascii_lowercase();
         match (self, extension.as_str()) {
+            (Self::LoopVideo, "mp4" | "mov" | "m4v" | "mkv" | "webm" | "avi") => Ok(()),
+            (Self::LoopVideo, _) => Err(AppError::validation(
+                "Chọn video MP4, MOV, M4V, MKV, WebM hoặc AVI",
+            )),
             (Self::Image, "png" | "jpg" | "jpeg" | "webp") => Ok(()),
             (Self::Audio, "mp3" | "wav" | "wave" | "flac" | "ogg") => Ok(()),
             (Self::Font, "ttf" | "otf") => Ok(()),
@@ -44,6 +49,40 @@ impl MediaKind {
 #[specta::specta]
 pub async fn choose_scene_image(window: tauri::WebviewWindow) -> Result<Option<String>, AppError> {
     choose_file(window, MediaKind::Image, None).await
+}
+
+/// Validate the first video stream off the UI thread before replacing any choice.
+#[tauri::command]
+#[specta::specta]
+pub async fn choose_loop_video(window: tauri::WebviewWindow) -> Result<Option<String>, AppError> {
+    let Some(path) = choose_file(window, MediaKind::LoopVideo, None).await? else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        use render_engine::media::{FfmpegSidecar, VideoSource};
+        FfmpegSidecar::discover()?.probe(&VideoSource::file(&path)?)?;
+        Ok(Some(path))
+    })
+    .await
+    .map_err(|e| AppError::new("video_probe", e.to_string()))?
+}
+
+/// A small static poster only. Never stream decoded video through the WebView.
+#[tauri::command]
+#[specta::specta]
+pub async fn loop_video_poster(path: String) -> Result<String, AppError> {
+    use base64::Engine;
+    use render_engine::media::{FfmpegSidecar, VideoSource};
+    MediaKind::LoopVideo.validate(&path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = FfmpegSidecar::discover()?.poster_jpeg(&VideoSource::file(path)?)?;
+        Ok(format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        ))
+    })
+    .await
+    .map_err(|e| AppError::new("video_poster", e.to_string()))?
 }
 
 /// Pick a local track; cancellation never replaces the current audio.
@@ -137,6 +176,10 @@ fn open_file_dialog(
     };
 
     let (filter, title) = match kind {
+        MediaKind::LoopVideo => (
+            "Video (MP4, MOV, M4V, MKV, WebM, AVI)\0*.mp4;*.mov;*.m4v;*.mkv;*.webm;*.avi\0\0",
+            "Chọn video lặp\0",
+        ),
         MediaKind::Image => (
             "Ảnh (PNG, JPEG, WebP)\0*.png;*.jpg;*.jpeg;*.webp\0\0",
             "Chọn ảnh nền\0",
@@ -215,6 +258,16 @@ mod tests {
         }
         for name in ["", "cover.jpg", "font.ttf.exe", "track.mp3", "font.woff"] {
             assert!(MediaKind::Font.validate(name).is_err());
+        }
+    }
+
+    #[test]
+    fn loop_video_picker_filters_extensions() {
+        for p in ["mưa.MP4", "a.mov", "b.m4v", "c.mkv", "d.webm", "e.avi"] {
+            MediaKind::LoopVideo.validate(p).unwrap();
+        }
+        for p in ["", "a.jpg", "song.mp3", "clip.mp4.exe"] {
+            assert!(MediaKind::LoopVideo.validate(p).is_err());
         }
     }
 

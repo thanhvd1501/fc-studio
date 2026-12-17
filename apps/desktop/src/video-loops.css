@@ -1,0 +1,47 @@
+.studio-shell .video-loops {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:8px; min-width:0;
+  font-size:12px; line-height:1.4; container-type:inline-size;
+}
+.studio-shell .video-loops h4, .video-loops .loop-pick, .loop-modes button {
+  display:flex; gap:6px; align-items:center; justify-content:center;
+}
+.studio-shell .video-loops h4 { margin:4px 0; }
+.video-loops h4 span { margin-left:auto; font-size:11px; font-weight:500; color:#9fc2dc; }
+.video-loops :is(svg, strong) { flex-shrink:0; }
+.video-loops small { color:#adc1d5; font-size:11px; }
+.video-loops small[role="alert"] { color:#ffb6ad; overflow-wrap:anywhere; }
+.studio-shell .video-loops :is(button,select) { padding:6px; margin:0; min-width:0; }
+.loop-modes { display:grid; grid-template-columns:1.35fr 1fr; gap:5px; }
+.studio-shell .loop-modes button { font-size:11px; }
+@container (max-width:230px) {
+  .loop-modes { grid-template-columns:1fr 1fr; }
+  .loop-modes .loop-long { display:none; }
+}
+.loop-current { display:grid; grid-template-columns:30px minmax(0,1fr) 30px; gap:8px; align-items:center; }
+.loop-current strong { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.loop-current button { display:grid; place-items:center; }
+.loop-settings { display:grid; gap:6px; }
+.studio-shell .loop-settings label {
+  display:grid; grid-template-columns:minmax(64px,.7fr) minmax(0,1fr); gap:6px;
+  align-items:center; margin:0; min-height:24px;
+}
+.studio-shell .loop-settings .loop-level { grid-template-columns:46px minmax(0,1fr) 38px; }
+.studio-shell .loop-settings input[type=range] { width:100%; margin:0; padding:0; min-width:0; max-width:none; }
+.loop-settings output { font-variant-numeric:tabular-nums; text-align:right; color:#c1efeb; }
+.loop-gallery {
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(min(106px,100%),1fr)); gap:6px;
+  max-height:242px; overflow-y:auto; padding:3px; scrollbar-gutter:stable;
+}
+.studio-shell .loop-gallery button {
+  position:relative; display:grid; align-content:start; text-align:left; gap:3px;
+  padding:3px 3px 6px; font-size:11px; line-height:1.3; white-space:normal; overflow-wrap:anywhere;
+}
+.loop-gallery :is(img, svg) { display:block; width:100%; height:auto; aspect-ratio:16/9; object-fit:cover; border-radius:5px; }
+.loop-gallery svg { padding:15%; background:rgba(0,0,0,.24); color:#aac0dc; }
+.studio-shell .loop-gallery :is(strong, small) { display:block; margin:0 3px; font-weight:500; }
+.loop-gallery button small { font-size:10px; }
+.loop-gallery button span {
+  position:absolute; top:6px; left:6px; padding:2px 5px; border-radius:5px;
+  font-size:10px; background:#08242fee; color:#88ffe8;
+}
+.loop-design-poster { position:absolute; inset:0; width:100%; height:100%; }

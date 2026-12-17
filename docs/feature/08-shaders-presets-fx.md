@@ -54,6 +54,8 @@ Các catalog trong `assets/presets/` là mảng JSON. Desktop bundle đóng gói
 
 ## Thêm preset
 
+Ảnh trong **Viz → Master Presets** là khung hình tĩnh của từng preset với mood mặc định, nền đi kèm (nếu có) và cùng một mẫu nhịp. Khi đổi preset, shader hoặc màu mặc định, chạy `cargo run --locked -p render-engine --example master_previews` trên máy có GPU, rồi đưa các tệp `assets/master-previews/<scene.preset>.webp` vào Git. Vite đóng gói các ảnh cục bộ; ứng dụng không dựng thêm cảnh trong lúc duyệt.
+
 1. Sao chép một phần tử trong `masters.json`, đặt ID và tên mới, chọn visualizer, hạt, khí quyển và thông số camera.
 2. Liệt kê đủ các mood của `moods.json` một lần trong mỗi master, ưu tiên mood mặc định ở đầu. Khi thêm mood mới, nối tên vào cuối danh sách của từng master để giữ nguyên thứ tự cũ rồi cập nhật số lượng mong đợi trong các bài kiểm thử.
 3. Để thêm một transition, sao chép phần tử cùng họ trong `transitions.json`, đặt ID duy nhất và chỉnh tham số. Ví dụ dưới đây tạo dải prism hẹp trong 600 ms.

@@ -16,7 +16,7 @@ test.beforeEach(async({page})=>{
 })
 
 test('each Viz master has its own offline preview and remains keyboard selectable', async ({page})=>{
-  const gallery = page.getByRole('group',{name:'Master Presets',exact:true})
+  const gallery = page.getByRole('group',{name:'Xem trước các mẫu phổ',exact:true})
   await expect(gallery.getByRole('button')).toHaveCount(masters.length)
   await expect(gallery.locator('canvas,video')).toHaveCount(0)
   const layout = () => gallery.evaluate(el => ({

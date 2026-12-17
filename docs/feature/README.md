@@ -11,3 +11,4 @@
 - [09 · Văn bản và karaoke](09-text-karaoke.md)
 - [10 · Inspector, AI và đóng gói Windows](10-inspector-ai-packaging.md)
 - [11 · Ảnh nền và ảnh giữa](11-scene-images.md)
+- [12 · Video lặp làm nền và lớp phủ](12-video-loops.md)

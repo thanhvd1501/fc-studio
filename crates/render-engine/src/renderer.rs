@@ -342,6 +342,13 @@ impl RenderGraph {
             Background::Procedural { strength } => params[0] = [2.0, strength, 0.0, 0.0],
             Background::Media(Media::Video(v)) => {
                 params[0][0] = 1.0;
+                // Preserve the old stretch behaviour for legacy video backgrounds.
+                params[2] = [1.0, 1.0, 1.0, 0.0];
+                if let Some(clip) = &plan.loop_background {
+                    let [x, y] =
+                        crate::graph::loop_extents(clip, (v.y.width(), v.y.height()), self.size);
+                    params[2] = [x, y, clip.opacity, 0.0];
+                }
                 textures[0] = v.y_view.clone();
                 textures[1] = v.uv_view.clone();
             }
@@ -494,6 +501,43 @@ impl RenderGraph {
             } else {
                 completed.insert(comp.slot, self.fallback.clone());
             }
+        }
+        // A looping overlay sits above the scene/particles and below manual layers
+        // and text. Reuse their NV12 and blend pipelines, with no extra pass when off.
+        if let (Some(clip), Some(Media::Video(video))) = (
+            &plan.loop_overlay,
+            inputs.media.get(crate::graph::LOOP_OVERLAY),
+        ) {
+            let scale =
+                crate::graph::loop_extents(clip, (video.y.width(), video.y.height()), self.size);
+            let layer = LayerDraw {
+                layer_id: crate::graph::LOOP_OVERLAY.to_owned(),
+                source_id: None,
+                source_slot: None,
+                start_ms: 0,
+                composition_id: String::new(),
+                composition_size: self.size,
+                transform: crate::uniforms::TransformUniform {
+                    scale,
+                    opacity: clip.opacity,
+                    ..Default::default()
+                },
+                kind: LayerKind::Video,
+                blend: crate::graph::LayerBlend {
+                    mode: clip.blend_mode,
+                },
+                color: [0.; 4],
+            };
+            schedule_layers(
+                &[layer],
+                &completed,
+                inputs,
+                &self.fallback,
+                false,
+                &mut scene,
+                &mut other,
+                &mut draws,
+            )?;
         }
         schedule_layers(
             &plan.draws,

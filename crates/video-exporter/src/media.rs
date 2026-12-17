@@ -2,18 +2,28 @@ use super::*;
 use render_engine::{graph::FramePlan, media::*, Background, Media};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+#[derive(Clone, Copy, PartialEq)]
+enum Playback {
+    Once,
+    LegacyBackground,
+    SceneLoop,
+}
+
 enum Asset {
     Image(Arc<ImageTexture>),
     Video {
         decoder: Box<ExportDecoder>,
         textures: Nv12Textures,
         start_ms: u32,
+        scene_loop: bool,
+        uploaded: Option<u64>,
     },
 }
 
 pub(crate) struct Sources {
     assets: HashMap<String, Asset>,
     background: Option<String>,
+    loop_overlay: Option<String>,
     center_image: Option<String>,
     depth: Option<String>,
     fps: u32,
@@ -33,11 +43,10 @@ impl Sources {
                         image: bool,
                         start_ms: u32,
                         length: u64,
-                        looped: bool|
+                        playback: Playback|
          -> Result<String, AppError> {
             check_cancel(cancel)?;
             let key = format!("export-asset-{}", assets.len());
-            let remote = path.starts_with("https://") || path.starts_with("http://");
             let asset = if image {
                 cache.request_layer(&key, ImageSource::scene(path)?)?;
                 loop {
@@ -56,23 +65,26 @@ impl Sources {
                         .ok_or_else(|| error("image upload failed"))?,
                 )
             } else {
-                let source = if remote {
-                    VideoSource::url(path)?
+                let source = VideoSource::scene(path)?;
+                let scene_loop = playback == Playback::SceneLoop;
+                let decoder = if scene_loop {
+                    ExportDecoder::open_scene_loop(sidecar.clone(), source, length)?
                 } else {
-                    VideoSource::file(path)?
+                    let open = if playback == Playback::LegacyBackground {
+                        ExportDecoder::open_looped
+                    } else {
+                        ExportDecoder::open
+                    };
+                    open(sidecar.clone(), source, FrameRate::new(fps, 1)?, length)?
                 };
-                let open = if looped {
-                    ExportDecoder::open_looped
-                } else {
-                    ExportDecoder::open
-                };
-                let decoder = open(sidecar.clone(), source, FrameRate::new(fps, 1)?, length)?;
                 let textures =
                     Nv12Textures::new(&gpu.device, decoder.info().width, decoder.info().height)?;
                 Asset::Video {
                     decoder: Box::new(decoder),
                     textures,
                     start_ms,
+                    scene_loop,
+                    uploaded: None,
                 }
             };
             assets.insert(key.clone(), asset);
@@ -80,13 +92,15 @@ impl Sources {
         };
         let depth = project
             .depth_path()
-            .map(|p| load(p, true, 0, duration.into(), false))
+            .map(|p| load(p, true, 0, duration.into(), Playback::Once))
             .transpose()?;
         let background = project
             .quick_metadata
-            .background_media
-            .as_deref()
+            .active_background_path()
             .map(|path| {
+                if project.quick_metadata.active_loop_background().is_some() {
+                    return load(path, false, 0, duration.into(), Playback::SceneLoop);
+                }
                 let ext = path
                     .split(['?', '#'])
                     .next()
@@ -99,12 +113,31 @@ impl Sources {
                         .any(|s| ext.ends_with(s)),
                     0,
                     duration.into(),
-                    true,
+                    Playback::LegacyBackground,
                 )
             })
             .transpose()?;
-        let center_image = project.quick_metadata.center_image.as_ref()
-            .map(|image| load(&image.source, true, 0, duration.into(), false))
+        let loop_overlay = project
+            .quick_metadata
+            .active_loop_overlay()
+            .map(|clip| {
+                if project
+                    .quick_metadata
+                    .active_loop_background()
+                    .is_some_and(|b| b.source == clip.source)
+                {
+                    if let Some(key) = &background {
+                        return Ok(key.clone());
+                    }
+                }
+                load(&clip.source, false, 0, duration.into(), Playback::SceneLoop)
+            })
+            .transpose()?;
+        let center_image = project
+            .quick_metadata
+            .center_image
+            .as_ref()
+            .map(|image| load(&image.source, true, 0, duration.into(), Playback::Once))
             .transpose()?;
         for layer in project.compositions.iter_mut().flat_map(|c| &mut c.layers) {
             if layer.visible
@@ -123,13 +156,14 @@ impl Sources {
                     layer.kind == LayerKind::Image,
                     layer.start_ms,
                     length,
-                    false,
+                    Playback::Once,
                 )?);
             }
         }
         Ok(Self {
             assets,
             background,
+            loop_overlay,
             center_image,
             depth,
             fps,
@@ -152,7 +186,13 @@ impl Sources {
         for (key, asset) in &mut self.assets {
             let background = self.background.as_ref() == Some(key);
             let center = self.center_image.as_ref() == Some(key);
-            if !background && !center && self.depth.as_ref() != Some(key) && !visible.contains(key.as_str()) {
+            let overlay = self.loop_overlay.as_ref() == Some(key);
+            if !background
+                && !overlay
+                && !center
+                && self.depth.as_ref() != Some(key)
+                && !visible.contains(key.as_str())
+            {
                 continue;
             }
             let view = match asset {
@@ -161,20 +201,35 @@ impl Sources {
                     decoder,
                     textures,
                     start_ms,
+                    scene_loop,
+                    uploaded,
                 } => {
                     let first = (u64::from(*start_ms) * u64::from(self.fps)).div_ceil(1000);
-                    let frame = decoder.frame(u64::from(index) - first)?;
-                    textures.upload(queue, &frame.y, &frame.uv)?;
+                    let sample = if *scene_loop {
+                        decoder.frame_rate().loop_sample(plan.text_time_ms)
+                    } else {
+                        u64::from(index) - first
+                    };
+                    if *uploaded != Some(sample) {
+                        let frame = decoder.frame(sample)?;
+                        textures.upload(queue, &frame.y, &frame.uv)?;
+                        *uploaded = Some(sample);
+                    }
                     Media::Video(textures)
                 }
             };
             if background {
-                inputs.background = Background::Media(view)
+                inputs.background = Background::Media(view);
+            }
+            if overlay {
+                inputs
+                    .media
+                    .insert(render_engine::graph::LOOP_OVERLAY.into(), view);
             } else if center {
                 if let Media::Image(view) = view {
                     inputs.center_image = Some(view);
                 }
-            } else {
+            } else if !background {
                 inputs.media.insert(key.clone(), view);
             }
         }

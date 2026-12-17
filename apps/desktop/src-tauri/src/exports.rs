@@ -231,6 +231,7 @@ pub fn load_export_project(path: String) -> Result<Project, AppError> {
         if !s.starts_with("https://")
             && !s.starts_with("http://")
             && !s.starts_with(render_engine::media::image_cache::BUILTIN_SCENE_IMAGE_PREFIX)
+            && !s.starts_with(render_engine::media::video::BUILTIN_LOOP_PREFIX)
             && Path::new(s).is_relative()
         {
             *s = base.join(&*s).to_string_lossy().into_owned();
@@ -251,6 +252,15 @@ pub fn load_export_project(path: String) -> Result<Project, AppError> {
     }
     resolve(&mut project.audio_settings.track);
     resolve(&mut project.quick_metadata.background_media);
+    for video in [
+        &mut project.quick_metadata.loop_background,
+        &mut project.quick_metadata.loop_overlay,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        resolve_path(&mut video.source);
+    }
     if let Some(image) = &mut project.quick_metadata.center_image {
         resolve_path(&mut image.source);
     }
