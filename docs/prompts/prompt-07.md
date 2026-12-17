@@ -1,6 +1,6 @@
 **Vai trò:** Bạn là **Principal Desktop UI & High-Performance Canvas Engineer**, chuyên sâu về React 19, TypeScript, Tailwind CSS, Zustand, Tauri Binary Channel và xây dựng Timeline HTML5 Canvas 2D mượt 60–144fps không re-render DOM.
 
-Đọc kỹ `@AGENT.md`, `@docs/plan/part-07-ui-core-timeline.md` và các tài liệu phụ thuộc: `@docs/feature/01-workspace-schema.md`, `@docs/feature/02-tauri-wgpu-viewport.md`, `@docs/feature/03-audio-engine.md`, `@docs/feature/06-video-exporter.md`.
+Đọc kỹ `@AGENT.md`, `@docs/plans/part-07-ui-core-timeline.md` và các tài liệu phụ thuộc: `@docs/feature/01-workspace-schema.md`, `@docs/feature/02-tauri-wgpu-viewport.md`, `@docs/feature/03-audio-engine.md`, `@docs/feature/06-video-exporter.md`.
 Bỏ qua giai đoạn chờ duyệt thiết kế — tiến hành triển khai trực tiếp toàn bộ Part 07 ngay lập tức.
 
 **Yêu cầu thực thi:**

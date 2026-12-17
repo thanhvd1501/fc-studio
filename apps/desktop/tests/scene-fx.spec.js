@@ -15,6 +15,39 @@ test.beforeEach(async({page})=>{
   await expect(page.getByRole('button',{name:'Circular ECG / Pulse Ring',exact:true})).toBeVisible()
 })
 
+test('each Viz master has its own offline preview and remains keyboard selectable', async ({page})=>{
+  const gallery = page.getByRole('group',{name:'Master Presets',exact:true})
+  await expect(gallery.getByRole('button')).toHaveCount(masters.length)
+  await expect(gallery.locator('canvas,video')).toHaveCount(0)
+  const layout = () => gallery.evaluate(el => ({
+    columns: getComputedStyle(el).gridTemplateColumns.split(' ').length,
+    clipped: [...el.querySelectorAll('button')].filter(b =>
+      b.scrollWidth>b.clientWidth || b.scrollHeight>b.clientHeight).map(b=>b.textContent),
+    overflow: el.scrollWidth > el.clientWidth,
+  }))
+  expect(await layout()).toEqual({columns:3,clipped:[],overflow:false})
+  const sources = await gallery.locator('img').evaluateAll(async images => {
+    for (const img of images) img.loading='eager'
+    await Promise.all(images.map(img=>img.decode()))
+    return images.map(img=>[new URL(img.src).pathname.split('/').pop(), img.naturalWidth, img.naturalHeight])
+  })
+  expect(sources).toEqual(masters.map(m=>[m.scene.preset+'.webp',192,108]))
+  const first = gallery.getByRole('button',{name:masters[0].name,exact:true})
+  const last = gallery.getByRole('button',{name:masters.at(-1).name,exact:true})
+  await first.click()
+  await last.press('Enter')
+  await expect(last).toHaveAttribute('aria-pressed','true')
+  await expect(page.getByLabel('Master Preset',{exact:true})).toHaveValue(String(masters.length-1))
+  await page.getByRole('button',{name:'Undo',exact:true}).click()
+  await expect(first).toHaveAttribute('aria-pressed','true')
+  const handle=await page.getByRole('button',{name:'Resize project panel'}).boundingBox()
+  await page.mouse.move(handle.x+2,handle.y+8)
+  await page.mouse.down()
+  await page.mouse.move(210,handle.y+8)
+  await page.mouse.up()
+  expect(await layout()).toEqual({columns:2,clipped:[],overflow:false})
+})
+
 test('master and mood controls commit within one frame and FX survives undo',async({page})=>{
   const timings=await page.evaluate(async ({masters,moods})=>{
     const {useEditor}=await import('/src/stores/editor.ts')

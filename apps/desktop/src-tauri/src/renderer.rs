@@ -1,15 +1,19 @@
 #[cfg(target_os = "windows")]
 mod windows_renderer {
-    use crate::{preview_status::{PreviewState, PreviewStatus}, ViewportStore};
+    use crate::{
+        preview_schedule::PreviewSchedule,
+        preview_status::{PreviewState, PreviewStatus},
+        PreviewFps, ViewportStore,
+    };
     use raw_window_handle::{
         RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
     };
-    use std::{num::NonZeroIsize, time::Duration};
+    use std::{num::NonZeroIsize, sync::atomic::Ordering, time::{Duration, Instant}};
     use tauri::{AppHandle, Emitter, Manager};
     use windows_sys::Win32::{
         Foundation::{HWND, RECT},
         System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::GetClientRect,
+        UI::WindowsAndMessaging::{GetClientRect, IsIconic, IsWindowVisible},
     };
 
     pub fn run(
@@ -170,45 +174,55 @@ mod windows_renderer {
             } else {
                 None
             };
-            let mut last_present = std::time::Instant::now();
+            let mut schedule = PreviewSchedule::default();
             let mut last_size = (width, height);
-            let mut media = crate::preview_media::PreviewMedia::new().map_err(|e|e.message)?;
+            let mut last_clip = None;
+            let mut media = crate::preview_media::PreviewMedia::new().map_err(|e| e.message)?;
             let mut media_error = String::new();
+            let mut poll_media = false;
+            let mut next_media_poll = Instant::now();
             let status = app.state::<PreviewStatus>();
-            let mut presented = false;
+            let editor = app.state::<crate::editor::EditorState>();
+            let preview_fps = app.state::<PreviewFps>();
 
-            while !stop.load(std::sync::atomic::Ordering::Acquire) {
-                let mut current_client = RECT {
-                    left: 0,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                };
+            while !stop.load(Ordering::Acquire) {
+                let now = Instant::now();
+                let fps = schedule.recent_fps(now);
+                // Let audio/transport advance while hidden; never touch the swap chain.
+                if unsafe { IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 } {
+                    schedule.invalidate();
+                    editor.0.lock().map_err(|_| "Editor unavailable")?.frame(0.0);
+                    std::thread::sleep(Duration::from_millis(32));
+                    continue;
+                }
+                let mut current_client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
                 if unsafe { GetClientRect(hwnd, &mut current_client) } == 0 {
                     return Err("Tauri host window is no longer available".to_owned());
                 }
                 width = (current_client.right - current_client.left).max(0) as u32;
                 height = (current_client.bottom - current_client.top).max(0) as u32;
-                if width == 0 || height == 0 {
+                let clip = viewport.0.read().ok().and_then(|guard| {
+                    guard.as_ref().and_then(|rect| rect.physical_clip(width, height))
+                });
+                let Some((_, _, w, h)) = clip else {
+                    if last_clip.take().is_some() {
+                        schedule.invalidate();
+                        status.publish(PreviewState::Loading);
+                    }
+                    editor.0.lock().map_err(|_| "Editor unavailable")?.frame(0.0);
                     std::thread::sleep(Duration::from_millis(16));
                     continue;
+                };
+                if clip != last_clip {
+                    last_clip = clip;
+                    schedule.invalidate();
                 }
                 if (width, height) != last_size {
                     config.width = width;
                     config.height = height;
                     surface.configure(&device, &config);
                     last_size = (width, height);
-                }
-
-                let accepted = viewport.0.read().ok().and_then(|guard| (*guard).clone());
-                let Some(rect) = accepted else {
-                    std::thread::sleep(Duration::from_millis(8));
-                    continue;
-                };
-                let clip = rect.physical_clip(width, height);
-                if clip.is_none() && presented {
-                    presented = false;
-                    status.publish(PreviewState::Loading);
+                    schedule.invalidate();
                 }
                 if let Some(watcher) = &watcher {
                     let changes = std::iter::from_fn(|| watcher.try_next_change())
@@ -219,22 +233,74 @@ mod windows_renderer {
                                 let _ = app.emit("viewport-renderer-error", e.message);
                             }
                             Ok(()) => {
+                                schedule.invalidate();
                                 let _ = app.emit("viewport-renderer-error", "");
                             }
                         }
                     }
                 }
+
+                let mut session = editor.0.lock().map_err(|_| "Editor unavailable")?;
+                session.frame(fps);
+                let playing = session.playing;
+                let wait = schedule.wait(now, playing, preview_fps.0.load(Ordering::Relaxed));
+                if !wait.is_zero() {
+                    drop(session);
+                    std::thread::sleep(wait.min(Duration::from_millis(8)));
+                    continue;
+                }
+                let (key, eq) = session.preview_sample();
+                if !schedule.needs_frame(key) && !(poll_media && now >= next_media_poll) {
+                    drop(session);
+                    std::thread::sleep(Duration::from_millis(if playing { 4 } else { 16 }));
+                    continue;
+                }
+
+                let mut plan = session.preview_plan_at(key, eq.as_deref()).map_err(|e| e.message)?;
+                let background = session.project.quick_metadata.background_media.clone();
+                let depth = session.project.depth_path().map(str::to_owned);
+                let shader = session.project.layer_shader.clone();
+                drop(session);
+                if shader != last_shader {
+                    if let Err(e) = graph.set_layer_shader(shader.as_deref()) {
+                        let _ = app.emit("viewport-renderer-error", e.message);
+                    }
+                    last_shader = shader;
+                }
+
+                // Poll image and video workers even while paused, but don't present
+                // while they wait. A newly uploaded asset invalidates the held frame.
+                let (inputs, warning, media_update) =
+                    media.frame(background.as_deref(), depth.as_deref(), &mut plan, &device, &queue);
+                let message = warning.map_or_else(String::new, |warning| warning.message);
+                if media_error != message {
+                    media_error = message;
+                    let _ = app.emit("viewport-renderer-error", &media_error);
+                    schedule.invalidate();
+                }
+                poll_media = media_update.pending;
+                next_media_poll = Instant::now() + Duration::from_millis(24);
+                if media_update.changed {
+                    schedule.invalidate();
+                }
+                if !schedule.needs_frame(key) {
+                    continue;
+                }
+
+                let started = Instant::now();
                 let frame = match surface.get_current_texture() {
                     Ok(frame) => frame,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                        if presented {
-                            presented = false;
-                            status.publish(PreviewState::Loading);
-                        }
+                        status.publish(PreviewState::Loading);
+                        schedule.invalidate();
                         surface.configure(&device, &config);
+                        std::thread::sleep(Duration::from_millis(8));
                         continue;
                     }
-                    Err(wgpu::SurfaceError::Timeout) => continue,
+                    Err(wgpu::SurfaceError::Timeout) => {
+                        std::thread::sleep(Duration::from_millis(8));
+                        continue;
+                    }
                     Err(wgpu::SurfaceError::OutOfMemory) => {
                         return Err("DX12 surface ran out of memory".to_owned());
                     }
@@ -244,66 +310,12 @@ mod windows_renderer {
                     format: Some(output_format),
                     ..Default::default()
                 });
-                if let Some((_, _, w, h)) = clip {
-                    graph.resize(w, h).map_err(|e| e.message)?;
-                    let state = app.state::<crate::editor::EditorState>();
-                    let mut session = state.0.lock().map_err(|_| "Editor unavailable")?;
-                    let elapsed = last_present.elapsed().as_secs_f32();
-                    session.frame(1.0 / elapsed.max(0.0001));
-                    last_present = std::time::Instant::now();
-                    let project = &session.project;
-                    let mut plan = session.preview_plan().map_err(|e| e.message)?;
-                    let background = project.quick_metadata.background_media.clone();
-                    let depth=project.depth_path().map(str::to_owned);
-                    let shader=project.layer_shader.clone();
-                    drop(session);
-                    if shader!=last_shader {
-                        if let Err(e)=graph.set_layer_shader(shader.as_deref()){let _=app.emit("viewport-renderer-error",e.message);}
-                        last_shader=shader;
-                    }
-                    let inputs = match media.frame(background.as_deref(),depth.as_deref(), &mut plan, &device, &queue) {
-                        Ok((inputs, warning)) => {
-                            let message = warning.map_or_else(String::new, |warning| warning.message);
-                            if media_error != message {
-                                media_error = message;
-                                let _ = app.emit("viewport-renderer-error", &media_error);
-                            }
-                            inputs
-                        }
-                        Err(err) => {
-                            if media_error != err.message {
-                                media_error = err.message;
-                                let _ = app.emit("viewport-renderer-error", &media_error);
-                            }
-                            Default::default()
-                        }
-                    };
-                    graph
-                        .render(&plan, &inputs, &view, clip)
-                        .map_err(|e| e.message)?;
-                } else {
-                    let mut encoder = device.create_command_encoder(&Default::default());
-                    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &view,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        ..Default::default()
-                    });
-                    queue.submit([encoder.finish()]);
-                }
+                graph.resize(w, h).map_err(|e| e.message)?;
+                graph.render(&plan, &inputs, &view, clip).map_err(|e| e.message)?;
                 frame.present();
-                if !presented && clip.is_some() {
-                    // Present queues this actual scene for display. Do not
-                    // block on a GPU fence here: an occluded Windows window
-                    // can defer composition even with a valid swap chain.
-                    presented = true;
-                    status.publish(PreviewState::Ready);
-                }
+                schedule.present(key, started, Instant::now());
+                // Do not uncover the WebView fallback until a real frame is queued.
+                status.publish(PreviewState::Ready);
             }
             Ok(())
         })

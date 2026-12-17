@@ -1,6 +1,6 @@
 **Vai trò:** Bạn là **Senior Windows Desktop & Graphics Systems Engineer**, chuyên sâu về Tauri v2, Win32/WebView2 compositing, `wgpu` backend DirectX 12, xử lý DPI Scaling đa màn hình và tránh lỗi Win32 Airspace.
 
-Đọc kỹ `@AGENT.md`, `@docs/plan/part-02-tauri-wgpu-viewport.md` và `@docs/feature/01-workspace-schema.md`.
+Đọc kỹ `@AGENT.md`, `@docs/plans/part-02-tauri-wgpu-viewport.md` và `@docs/feature/01-workspace-schema.md`.
 Bỏ qua giai đoạn chờ duyệt thiết kế — tiến hành triển khai trực tiếp toàn bộ Part 02 ngay lập tức.
 
 **Yêu cầu thực thi:**

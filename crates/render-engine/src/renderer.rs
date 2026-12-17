@@ -380,6 +380,8 @@ impl RenderGraph {
             load: LoadOp::Clear(Color::BLACK),
         });
         if let Some(fx) = &plan.scene_fx {
+            // Two unused scalar slots in the existing Scene draw, not a new GPU pass.
+            let [body, presence] = plan.globals.mid_peaks();
             let mut textures = empty();
             textures[0] = scene.clone();
             draws.push(Draw {
@@ -416,12 +418,22 @@ impl RenderGraph {
                             project_schema::Visualizer::NeonMonoliths => 24.,
                             project_schema::Visualizer::VolcanicResonance => 25.,
                             project_schema::Visualizer::CelestialIslands => 26.,
+                            project_schema::Visualizer::OrbitRelay => 27.,
+                            project_schema::Visualizer::IrisWeave => 28.,
+                            project_schema::Visualizer::CapsuleRail => 29.,
+                            project_schema::Visualizer::MirrorSteps => 30.,
+                            project_schema::Visualizer::SatinDelta => 31.,
+                            project_schema::Visualizer::PhaseScope => 32.,
+                            project_schema::Visualizer::NovaDust => 33.,
+                            project_schema::Visualizer::PhotonMesh => 34.,
+                            project_schema::Visualizer::StudioFive => 35.,
+                            project_schema::Visualizer::QuietWings => 36.,
                         },
                         fx.bars as f32,
                         fx.atmosphere.map_or(0., |a| a as u32 as f32 + 1.),
                         if fx.stage_lights { 1. } else { 0. },
                     ],
-                    [params[3][2], fx.wind, 0., 0.],
+                    [params[3][2], fx.wind, body, presence],
                     [fx.position[0], fx.position[1], fx.scale, fx.opacity],
                     // Actual tile shape from the background pass (0 if not loaded).
                     [plan.scene_pulse, fx.kick, params[3][0], target_aspect],

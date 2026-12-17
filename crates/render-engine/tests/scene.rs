@@ -432,6 +432,22 @@ fn vietnamese_text_4k_preview_export_and_seek() -> TestResult {
     Ok(())
 }
 
+const STUDIO_SPECTRA: [project_schema::Visualizer; 10] = {
+    use project_schema::Visualizer::*;
+    [
+        OrbitRelay,
+        IrisWeave,
+        CapsuleRail,
+        MirrorSteps,
+        SatinDelta,
+        PhaseScope,
+        NovaDust,
+        PhotonMesh,
+        StudioFive,
+        QuietWings,
+    ]
+};
+
 const RHYTHM_VISUALIZERS: [project_schema::Visualizer; 15] = {
     use project_schema::Visualizer::*;
     [
@@ -659,7 +675,7 @@ fn pulse_visualizers_render_distinct_audio_reactive_frames_on_gpu() -> TestResul
         EcgRing, EcgLine, RadialSpikes, DualMirrorWave, OrbitPulseRing, NeonCrown, PrismHud,
         RadialBars, SilkOscilloscope, DotMatrix3d, LiquidWave, VinylVu,
     ];
-    for style in existing.into_iter().chain(RHYTHM_VISUALIZERS) {
+    for style in existing.into_iter().chain(RHYTHM_VISUALIZERS).chain(STUDIO_SPECTRA) {
         let p = pulse_project(style);
         let quiet = render(&p, 12, None)?;
         let hit = render(&p, 12, Some(&audio))?;
@@ -851,6 +867,24 @@ fn pulse_visualizers_render_distinct_audio_reactive_frames_on_gpu() -> TestResul
     graph.render_hdr(&plan_frame(&project, 12, Some(&audio))?, &inputs)?;
     graph.render(&plan_frame(&project, 12, Some(&audio))?, &inputs, &view, None)?;
     assert_eq!(pixels()?, samples[0], "HDR pass changed deterministic preview");
+
+    // Reuse this device and pipeline. Small portrait HDR is standard CI;
+    // high-resolution smoke runs are opt-in, independent of the FPS benchmark.
+    let mut sizes = vec![(144, 256)];
+    if std::env::var_os("FC_STUDIO_HIRES").is_some() {
+        sizes.extend([(1920, 1080), (1080, 1920), (3840, 2160)]);
+    }
+    for (w, h) in sizes {
+        graph.resize(w, h)?;
+        for style in STUDIO_SPECTRA {
+            let mut project = pulse_project(style);
+            project.compositions[0].width = w;
+            project.compositions[0].height = h;
+            graph.render_hdr(&plan_frame(&project, 12, Some(&audio))?, &inputs)?;
+            device.poll(Maintain::Wait);
+        }
+        eprintln!("Studio spectrum HDR: {} styles at {w}x{h}", STUDIO_SPECTRA.len());
+    }
     Ok(())
 }
 

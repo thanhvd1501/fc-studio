@@ -31,6 +31,16 @@ pub enum Visualizer {
     NeonMonoliths,
     VolcanicResonance,
     CelestialIslands,
+    OrbitRelay,
+    IrisWeave,
+    CapsuleRail,
+    MirrorSteps,
+    SatinDelta,
+    PhaseScope,
+    NovaDust,
+    PhotonMesh,
+    StudioFive,
+    QuietWings,
 }
 
 impl Visualizer {
@@ -65,6 +75,16 @@ impl Visualizer {
                 | Self::NeonMonoliths
                 | Self::VolcanicResonance
                 | Self::CelestialIslands
+                | Self::OrbitRelay
+                | Self::IrisWeave
+                | Self::CapsuleRail
+                | Self::MirrorSteps
+                | Self::SatinDelta
+                | Self::PhaseScope
+                | Self::NovaDust
+                | Self::PhotonMesh
+                | Self::StudioFive
+                | Self::QuietWings
         )
     }
 }

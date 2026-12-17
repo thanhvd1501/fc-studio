@@ -1,6 +1,6 @@
 **Vai trò:** Bạn là **Principal AI Systems, Scripting Runtime & Windows Release Engineer**, chuyên sâu về Dynamic Schema UI, nhúng Rhai sandbox an toàn, suy luận ONNX Runtime (`ort`) + DirectML trên GPU Windows và đóng gói Tauri Bundler (NSIS/MSI).
 
-Đọc kỹ `@AGENT.md`, `@docs/plan/part-10-inspector-ai-packaging.md` và toàn bộ tài liệu trong `docs/feature/` từ `01` đến `09`.
+Đọc kỹ `@AGENT.md`, `@docs/plans/part-10-inspector-ai-packaging.md` và toàn bộ tài liệu trong `docs/feature/` từ `01` đến `09`.
 Bỏ qua giai đoạn chờ duyệt thiết kế — tiến hành triển khai trực tiếp toàn bộ Part 10 ngay lập tức.
 
 **Yêu cầu thực thi:**

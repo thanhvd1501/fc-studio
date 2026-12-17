@@ -41,13 +41,20 @@ async function mount(page, audioSettings = flat) {
   await expect(page.getByRole('heading', { name: 'Cân bằng âm thanh' })).toBeVisible()
 }
 
-test('EQ opens without changing the project; all 10 templates apply distinct compatible curves', async ({ page }) => {
+test('EQ opens without changing the project; all 18 grouped templates apply distinct compatible curves', async ({ page }) => {
   await mount(page)
   const getLast = () => page.evaluate(() => window.eqCommits.at(-1))
   expect(await page.evaluate(() => window.eqCommits.length)).toBe(0)
   const preset = page.getByRole('combobox', { name: 'Mẫu EQ' })
-  const options = await preset.locator('option:not(:disabled)').evaluateAll(list => list.map(x => x.value))
-  expect(options).toHaveLength(10)
+  const groups = await preset.locator('optgroup').evaluateAll(list => list.map(group => ({
+    label: group.label, ids: Array.from(group.querySelectorAll('option'), option => option.value),
+  })))
+  expect(groups).toEqual([
+    { label: 'Thông dụng', ids: ['vocal','podcast','sub','club','rock','acoustic','cinema','soft','clean','lofi'] },
+    { label: 'Remix / EDM', ids: ['deep-house','warehouse-techno','progressive-trance','drum-and-bass','dubstep-bass','future-bass','hardstyle','vocal-remix'] },
+  ])
+  const options = groups.flatMap(group => group.ids)
+  const remixIds = new Set(groups[1].ids)
   const curves = new Set()
   const paths = new Set()
   for (const id of options) {
@@ -55,7 +62,18 @@ test('EQ opens without changing the project; all 10 templates apply distinct com
     await expect(preset).toHaveValue(id)
     const settings = await getLast()
     expect(settings.eqEnabled).toBe(true)
+    expect(settings.eqMode).toBe('global')
+    expect(settings.masterGainDb).toBe(0)
     expect(settings.eqBands.length).toBeGreaterThanOrEqual(3)
+    if (remixIds.has(id)) {
+      // Check the cascaded response, not just the maximum gain of a single band.
+      const peak = await page.evaluate(async bands => {
+        const { responseDb } = await import('/src/eq-presets.ts')
+        return Math.max(...Array.from({ length:1201 }, (_,i) => responseDb(bands,20 * 10 ** (i / 400))))
+      }, settings.eqBands)
+      expect(peak).toBeGreaterThan(0.5)
+      expect(peak).toBeLessThanOrEqual(3)
+    }
     expect(settings.eqBands.length).toBeLessThanOrEqual(16)
     for (const band of settings.eqBands) {
       expect(band.enabled).toBe(true)
@@ -67,8 +85,8 @@ test('EQ opens without changing the project; all 10 templates apply distinct com
     curves.add(JSON.stringify(settings.eqBands))
     paths.add(await page.getByTestId('eq-response').getAttribute('d'))
   }
-  expect(curves.size).toBe(10)
-  expect(paths.size).toBe(10)
+  expect(curves.size).toBe(options.length)
+  expect(paths.size).toBe(options.length)
   await expect(page.locator('.statusbar')).toContainText('EQ On')
 
   const before = await getLast()
@@ -86,6 +104,9 @@ test('EQ opens without changing the project; all 10 templates apply distinct com
   await expect(page.getByRole('combobox', { name: 'Áp dụng cho' })).toHaveValue('global')
   await page.getByRole('button', { name: 'Redo', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Áp dụng cho' })).toHaveValue('track')
+  await preset.selectOption('drum-and-bass')
+  await expect(preset).toHaveValue('drum-and-bass')
+  expect((await getLast()).eqMode).toBe('track')
 })
 
 test('imported settings are kept; custom bands use precise, bounded, undoable edits', async ({ page }) => {

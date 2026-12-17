@@ -37,3 +37,33 @@ test('inspector packs, bindings and scene history', async ({ page }) => {
     )
     .toBe(1080)
 })
+
+test('studio spectra: 4K library uses the same masters, custom controls and undo', async ({page}) => {
+  const catalog = JSON.parse(fs.readFileSync('../../assets/presets/masters.json','utf8'))
+  const series = catalog.filter(m => m.description)
+  expect(series).toHaveLength(10)
+  const fixture = JSON.parse(fs.readFileSync('../../crates/project-schema/tests/fixtures/full-project.mvproj','utf8'))
+  await page.goto('/')
+  await page.evaluate(async project => {
+    const {useEditor} = await import('/src/stores/editor.ts')
+    useEditor.setState({project, past:[], future:[]})
+  }, fixture)
+  const read = () => page.evaluate(async () => (await import('/src/stores/editor.ts')).useEditor.getState().project)
+  const panel = page.locator('.deep-inspector')
+  for (const item of series) {
+    const button = panel.locator('.spectrum-card').filter({hasText:item.name})
+    await expect(button).toContainText(item.description)
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed','true')
+    const selected = await read()
+    expect(selected.sceneFx).toEqual(item.scene)
+    expect(selected.moodPalette.name).toBe(item.moods[0])
+    await expect(page.getByLabel('Master Preset')).toHaveValue(String(catalog.indexOf(item)))
+  }
+  const before = await read()
+  await panel.getByRole('button',{name:'Tùy chỉnh phổ trong Nhà xây dựng'}).click()
+  await panel.getByRole('slider',{name:/Rung theo kick/}).fill('75')
+  expect((await read()).sceneFx.kick).toBe(0.75)
+  await page.getByRole('button',{name:'Undo',exact:true}).click()
+  expect(await read()).toEqual(before)
+})

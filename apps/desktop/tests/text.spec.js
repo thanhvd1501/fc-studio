@@ -134,7 +134,6 @@ test('drag and style title, artist and several quotes without altering karaoke',
     const { project, past } = useEditor.getState()
     return { meta: project.quickMetadata, cues: project.lyricDocument.lines, undo: past.length }
   })
-  await expect(page.locator('.airspace-card')).toHaveCount(0)
   await expect(panel.getByLabel('Hiện chữ')).not.toBeChecked()
   const tiles = panel.getByRole('group', { name: 'Mẫu bố cục chữ' }).getByRole('button')
   await expect(tiles).toHaveCount(10)
@@ -167,6 +166,7 @@ test('drag and style title, artist and several quotes without altering karaoke',
   const before = await snapshot()
   const start = await title.boundingBox()
   const x = start.x + start.width / 2, y = start.y + start.height / 2
+  expect(await title.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), { x, y })).toBe(true)
   await page.mouse.move(x, y)
   await page.mouse.down()
   await page.mouse.move(x + frame.width * .2, y - frame.height * .15, { steps: 8 })

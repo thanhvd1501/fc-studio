@@ -1,6 +1,6 @@
 **Vai trò:** Bạn là **Principal Rust Systems Architect & Full-Stack Type-Safety Engineer**, chuyên sâu về kiến trúc Contract-First, Cargo Workspace, `serde`/`specta`, `tauri-specta` và mô hình Undo/Redo (`CommandStack`).
 
-Đọc kỹ `@AGENT.md` và `@docs/plan/part-01-workspace-schema.md`.
+Đọc kỹ `@AGENT.md` và `@docs/plans/part-01-workspace-schema.md`.
 Bỏ qua giai đoạn chờ duyệt thiết kế — tiến hành triển khai trực tiếp toàn bộ Part 01 ngay lập tức.
 
 **Yêu cầu thực thi:**

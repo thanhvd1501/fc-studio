@@ -8,6 +8,7 @@ enum Asset {
         decoder: PreviewDecoder,
         textures: Nv12Textures,
         uploaded: Option<u64>,
+        requested: Option<(u32, u64)>,
     },
     Failed(AppError),
 }
@@ -19,6 +20,12 @@ struct Slot {
 pub struct PreviewMedia {
     images: ImageAssetManager,
     slots: HashMap<String, Slot>,
+}
+
+#[derive(Default)]
+pub struct MediaUpdate {
+    pub pending: bool,
+    pub changed: bool,
 }
 
 impl PreviewMedia {
@@ -53,6 +60,7 @@ impl PreviewMedia {
             decoder,
             textures,
             uploaded: None,
+            requested: None,
         })
     }
 
@@ -63,7 +71,7 @@ impl PreviewMedia {
         plan: &mut FramePlan,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> Result<(FrameInputs<'_>, Option<AppError>), AppError> {
+    ) -> (FrameInputs<'_>, Option<AppError>, MediaUpdate) {
         let mut wanted = Vec::new();
         if let Some(image) = &plan.center_image {
             wanted.push(("center-image".into(), image.source.clone(), true, 0, false));
@@ -111,6 +119,8 @@ impl PreviewMedia {
         });
         self.images.poll();
         let mut warning = None;
+        let mut media_update = MediaUpdate::default();
+        let mut critical_error = None;
         for (key, path, image, start, looped) in wanted {
             if !self.slots.contains_key(&key) {
                 let asset = self
@@ -129,20 +139,33 @@ impl PreviewMedia {
                             return Err(e);
                         }
                         *view = self.images.upload_layer(&key, device, queue)?;
+                        media_update.pending |= view.is_none();
+                        media_update.changed |= view.is_some();
                     }
                     Asset::Video {
                         decoder,
                         textures,
                         uploaded,
+                        requested,
                     } => {
-                        let index =
-                            decoder.request(u64::from(plan.time_ms.saturating_sub(start)))?;
+                        let time = plan.time_ms.saturating_sub(start);
+                        let index = match *requested {
+                            Some((last_time, index)) if last_time == time => index,
+                            _ => {
+                                let index = decoder.request(u64::from(time))?;
+                                *requested = Some((time, index));
+                                index
+                            }
+                        };
                         if *uploaded != Some(index) {
                             if let Some(frame) = decoder.newest_frame_shared()? {
                                 textures.upload(queue, &frame.y, &frame.uv)?;
                                 *uploaded = Some(index);
+                                media_update.changed = true;
                             } else if let Some(error) = decoder.last_error()? {
                                 return Err(error);
+                            } else {
+                                media_update.pending = true;
                             }
                         }
                     }
@@ -155,9 +178,12 @@ impl PreviewMedia {
                     // A broken photo must not erase the other photo or the ECG preview.
                     warning.get_or_insert(error);
                 } else {
-                    return Err(error);
+                    critical_error.get_or_insert(error);
                 }
             }
+        }
+        if critical_error.is_some() {
+            return (FrameInputs::default(), critical_error, media_update);
         }
         let mut inputs = FrameInputs::default();
         for (key, slot) in &self.slots {
@@ -189,6 +215,6 @@ impl PreviewMedia {
                 offset: plan.parallax_offset(),
             };
         }
-        Ok((inputs, warning))
+        (inputs, warning, media_update)
     }
 }

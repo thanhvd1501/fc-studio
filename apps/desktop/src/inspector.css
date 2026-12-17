@@ -79,6 +79,20 @@
   color: #94a8be;
   margin: 4px 0;
 }
+.deep-inspector .spectrum-card {
+  height: auto;
+  white-space: normal;
+  line-height: 1.4;
+}
+.deep-inspector .spectrum-card svg {
+  flex-shrink: 0;
+}
+.scene-settings .spectrum-description {
+  margin: 8px 0 10px;
+  color: #c2d0e5;
+  font-size: 12px;
+  line-height: 1.45;
+}
 .deep-inspector textarea {
   font:
     11px/1.55 Consolas,

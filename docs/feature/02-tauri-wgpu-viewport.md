@@ -43,13 +43,14 @@ The publisher applies the computed width and height to `viewport-frame` as inlin
 
 Verified ratios for a 367 x 596 container: 16:9 yields 367 x 207, 9:16 yields 335 x 596, 1:1 yields 367 x 367, FIT yields 367 x 596. Every mode stays centred and inside the container.
 
-The overlay test card and the aspect menu are siblings of `viewport-frame`, not children, so they are anchored to the stage instead of the preview rectangle. This keeps them visible and clickable in narrow portrait modes where the frame is much narrower than the stage. The frame keeps `pointer-events: none`; the overlay card sets `pointer-events: auto`.
+The aspect menu belongs to the toolbar and opens below its trigger, independent of the preview rectangle. This keeps it visible and clickable in narrow portrait modes. The frame retains `pointer-events: none`; editable title handles opt in to pointer events inside it.
 
 ## Tauri command surface
 
-The viewport uses two discrete control-plane commands, generated into src/types/bindings.ts:
+The viewport uses discrete control-plane commands, generated into src/types/bindings.ts:
 
 - set_viewport_rect(rect: ViewportRect): validate and publish the latest logical viewport to the renderer. It resolves on success and returns a command error if validation or shared state access fails.
+- set_preview_fps(fps: u32): set the native playback preview limit (30 or 60 FPS). This preference is saved in WebView local storage and is independent of Project and export FPS.
 - watch_preview(events: Channel<PreviewState>): subscribe to the latest native preview state. This immediately replays the current state, including any startup error that happened before the WebView mounted.
 
 WebView2 uses the opaque design backdrop (and any available still image) while DX12 is loading. Only a presented nonempty scene changes the state to `ready` and uncovers the native surface, without a blocking GPU fence wait. A lost or outdated surface returns to `loading` until the next presentation. If startup runs long, a status hint keeps the fallback visible without preventing recovery. A terminal error switches to `failed`, restoring the opaque fallback and showing the cause. Nonfatal shader and media warnings use `viewport-renderer-error` without covering valid frames. A scale-factor change is emitted as `viewport-scale-changed`. These are discrete changes, not per-frame JSON IPC.
@@ -58,7 +59,7 @@ The Rust binding registry uses `specta 2.0.0-rc.28`, `tauri-specta 2.0.0-rc.29` 
 
 ## Render graph preview
 
-The render thread creates the Part 05 graph on the surface device. Its HDR targets follow the accepted physical viewport size. The output pass clears the surface, then presents the ACES result inside that viewport. The starter scene uses a procedural depth background. Each presented frame advances the composition frame index. Shader compilation errors reach the existing renderer error listener while presentation continues.
+The render thread creates the Part 05 graph on the surface device. Its HDR targets follow the accepted physical viewport size. The output pass clears the surface, then presents the ACES result inside that viewport. The starter scene uses a procedural depth background. The audio or editor transport determines the composition frame index independently of presentation. The Composition transport control labelled “FPS xem trước” limits playback preview to 30 FPS by default (60 optional); it does not rewrite the clip or export frame rate. While paused the last frame is held until a project edit, seek to a different frame, viewport change, restoration, or an async image/video/EQ result needs a redraw. Procedural effects follow the composition clock and freeze on pause. The renderer does not acquire the swap chain when the viewport is hidden or the window is minimized. Shader compilation errors reach the existing renderer error listener while presentation continues.
 
 
 ## Avoiding Win32 Airspace failures
@@ -66,7 +67,7 @@ The render thread creates the Part 05 graph on the surface device. Its HDR targe
 - Keep one top-level transparent WebView2 over one native DX12 surface; do not embed HWND children inside WebView2.
 - Keep Windows' native caption, resizing, and Snap. The main window requests a dark theme, with matching DWM caption/text/border colors on supported Windows versions. FC Studio skips the exact DWM overrides when high contrast is enabled.
 - Keep the WebView2 root transparent and put opaque backgrounds on controls/panels only.
-- Keep dropdowns and tooltips as HTML/WebView2 content with a z-index above panels. The test aspect menu is positioned above the viewport and remains in the WebView2 input region.
+- Keep dropdowns and tooltips as HTML/WebView2 content with a z-index above panels. The aspect-ratio menu is positioned above the viewport and remains in the WebView2 input region.
 - Do not place an additional native child window over the center viewport. Avoid WS_EX_TRANSPARENT tricks that make the WebView2 stop receiving input.
 - Resize the native swap chain from Rust on window events; use the React rectangle only for clipping. On DPI changes, let the WebView2 update its CSS scale, publish the new rectangle and let the renderer resize its surface from the host client bounds.
 - Treat Tauri scale-factor changes and host-client resize observations as repeatable state updates. Surface Lost and Outdated errors are reconfigured; device-loss recovery is not part of this probe. Never use unchecked user coordinates or unwrap()/expect() on the resize path.
@@ -78,11 +79,11 @@ For development, run `pnpm --dir apps/desktop dev` from the repository root and 
 1. Start the desktop app on Windows 10/11 with WebView2 installed. The center should show a dark backdrop until the actual DX12 scene replaces it, never the desktop behind the window. The `data-preview` attribute on `.viewport-frame` must become `ready` on a working device; an unavailable device should produce a visible error without leaving a transparent hole.
 2. Drag the left/right splitters and the bottom timeline edge. The preview must stay aligned to the center rectangle with no black flash, tearing or one-frame jump.
 3. Select each aspect mode (16:9, 9:16, 1:1, FIT). Verify the clipped preview follows the new rectangle and panels remain clickable. The preview must stay centred in the stage and keep the selected ratio: 16:9 is wider than tall, 1:1 is square, 9:16 is taller than wide, FIT fills the stage. In the Inspector, the Viewport readout must change shape with each mode, not just its label.
-4. Open the test dropdown over the center. Its menu must be visually above the preview and each item must respond to a click.
+4. Open the aspect-ratio dropdown in the Composition toolbar. Its menu must be visually above the preview and each item must respond to a click.
 5. Move the window between monitors configured at 100%, 125% and 150%. Resize while crossing the boundary. Check that the viewport origin/size and preview edges remain aligned.
 6. Toggle maximize/restore and minimize/restore. Confirm that a zero-sized or hidden center does not panic and that the preview resumes after restore.
 7. Check that the status area reports the current DPI and surfaces any terminal renderer error.
-8. In 9:16 mode, open the overlay test card and press "Test click". The card overlaps the DX12 preview rectangle, and the click must be received by the WebView rather than the native surface.
+8. In 9:16 mode, open **Đầu đề**, enter a song title under **Chữ trên video**, then drag the text on the DX12 preview. The WebView handles the drag and the native title follows.
 
 ## Verification
 

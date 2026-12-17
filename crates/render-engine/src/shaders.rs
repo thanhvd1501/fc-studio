@@ -106,6 +106,7 @@ pub(crate) fn parts(program: ShaderProgram) -> &'static [(&'static str, &'static
             shader_part!("neon_stage.wgsl"),
             shader_part!("rhythm_collection.wgsl"),
             shader_part!("illustrated_stages.wgsl"),
+            shader_part!("studio_spectra.wgsl"),
             shader_part!("atmosphere.wgsl"),
             shader_part!("modern_atmospheres.wgsl"),
         ],

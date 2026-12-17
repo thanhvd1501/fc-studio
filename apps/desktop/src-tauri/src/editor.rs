@@ -1,3 +1,5 @@
+#[cfg(any(windows, test))]
+use crate::preview_schedule::FrameKey;
 use project_schema::{AppError, AudioSettings, Project};
 use std::{
     sync::{
@@ -85,7 +87,9 @@ pub struct Session {
     pub position: u32,
     pub playing: bool,
     pub tick: Instant,
-    pub sent: Instant,
+    sent: Instant,
+    last_reported: Option<(u32, bool, bool)>,
+    preview_revision: u64,
     pub channel: Option<Channel<EditorPacket>>,
 }
 impl Default for EditorState {
@@ -102,6 +106,8 @@ impl Default for EditorState {
             playing: false,
             tick: Instant::now(),
             sent: Instant::now(),
+            last_reported: None,
+            preview_revision: 0,
             channel: None,
         }))
     }
@@ -135,7 +141,8 @@ impl Session {
         self.tick = Instant::now();
     }
 
-    pub fn preview_plan(&self) -> Result<render_engine::graph::FramePlan, AppError> {
+    #[cfg(any(windows, test))]
+    pub fn preview_sample(&self) -> (FrameKey, Option<Arc<EqTable>>) {
         let project = &self.project;
         let fps = project
             .compositions
@@ -153,8 +160,18 @@ impl Session {
             .eq_enabled
             .then(|| self.eq_analysis.as_ref().and_then(EqAnalysis::table))
             .flatten();
-        let analysis = filtered.as_deref().or(self.analysis.as_ref());
-        render_engine::graph::plan_frame(project, frame, analysis)
+        (FrameKey { revision: self.preview_revision, index: frame, filtered: filtered.is_some() }, filtered)
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn preview_plan_at(&self, key: FrameKey, filtered: Option<&EqTable>) -> Result<render_engine::graph::FramePlan, AppError> {
+        render_engine::graph::plan_frame(&self.project, key.index, filtered.or(self.analysis.as_ref()))
+    }
+
+    #[cfg(test)]
+    fn preview_plan(&self) -> Result<render_engine::graph::FramePlan, AppError> {
+        let (key, filtered) = self.preview_sample();
+        self.preview_plan_at(key, filtered.as_deref())
     }
 
     pub fn frame(&mut self, fps: f32) {
@@ -169,20 +186,23 @@ impl Session {
             self.position = audio.current_time_ms() as u32;
             self.playing = audio.is_playing();
         } else if self.playing {
-            self.position = self
-                .position
-                .saturating_add(now.duration_since(self.tick).as_millis() as u32)
-                .min(duration);
+            let elapsed_ms = now.duration_since(self.tick).as_millis().min(u32::MAX.into()) as u32;
+            self.position = self.position.saturating_add(elapsed_ms).min(duration);
+            // Preserve fractional milliseconds across preview polling iterations.
+            self.tick += std::time::Duration::from_millis(elapsed_ms.into());
         }
         if self.position >= duration {
             self.playing = false;
         }
-        self.tick = now;
-        if now.duration_since(self.sent).as_secs_f64() < 1.0 / 60.0 {
+        let report = (self.position, self.playing, fps > 0.0);
+        if (!self.playing && self.last_reported == Some(report))
+            || (self.last_reported.is_some() && now.duration_since(self.sent).as_secs_f64() < 1.0 / 60.0)
+        {
             return;
         }
-        self.sent = now;
         if let Some(channel) = &self.channel {
+            self.sent = now;
+            self.last_reported = Some(report);
             let mut packet = Vec::with_capacity(17);
             packet.extend(self.position.to_le_bytes());
             let start = self.position as usize * 48 * 2;
@@ -216,6 +236,7 @@ pub fn editor_connect(
         .lock()
         .map_err(|_| AppError::new("editor", "Editor unavailable"))?;
     s.channel = Some(events);
+    s.last_reported = None;
     Ok(s.project.clone())
 }
 #[tauri::command]
@@ -257,6 +278,7 @@ pub fn editor_update(project: Project, state: State<'_, EditorState>) -> Result<
         s.eq_analysis = None;
     }
     s.project = project;
+    s.preview_revision = s.preview_revision.wrapping_add(1);
     Ok(())
 }
 #[tauri::command]
@@ -355,6 +377,7 @@ pub async fn editor_audio(
 
     s.peaks = values.clone();
     s.analysis = Some(analysis);
+    s.preview_revision = s.preview_revision.wrapping_add(1);
     Ok((duration, track.lrc.is_some(), values))
 }
 

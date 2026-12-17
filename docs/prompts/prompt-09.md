@@ -1,6 +1,6 @@
 **Vai trò:** Bạn là **Senior Typography, Text Rendering & Motion Graphics Engineer**, chuyên sâu về `cosmic-text`, `glyphon`, `fontdb`, text shaping tiếng Việt đủ dấu ở độ phân giải 4K, Per-Glyph GPU Instancing và bộ máy Karaoke LRC/SRT.
 
-Đọc kỹ `@AGENT.md`, `@docs/plan/part-09-text-karaoke.md` và các tài liệu phụ thuộc: `@docs/feature/01-workspace-schema.md`, `@docs/feature/05-render-engine-core.md`, `@docs/feature/07-ui-core-timeline.md`.
+Đọc kỹ `@AGENT.md`, `@docs/plans/part-09-text-karaoke.md` và các tài liệu phụ thuộc: `@docs/feature/01-workspace-schema.md`, `@docs/feature/05-render-engine-core.md`, `@docs/feature/07-ui-core-timeline.md`.
 Bỏ qua giai đoạn chờ duyệt thiết kế — tiến hành triển khai trực tiếp toàn bộ Part 09 ngay lập tức.
 
 **Yêu cầu thực thi:**

@@ -70,6 +70,27 @@ function PreviewAspectMenu({ aspect }: { aspect: PreviewAspect }) {
   </div>
 }
 
+function PreviewSpeed() {
+  const fps = useWorkspaceStore(s => s.previewFps)
+  const setFps = useWorkspaceStore(s => s.setPreviewFps)
+  useEffect(() => {
+    if (!isTauri()) return
+    let active = true
+    const report = (error: unknown) => {
+      if (active) useWorkspaceStore.getState().setRenderError(String(error))
+    }
+    void commands.setPreviewFps(fps).then(result => {
+      if (result.status === 'error') report(result.error.message)
+    }).catch(report)
+    return () => { active = false }
+  }, [fps])
+  return <select className="preview-fps" aria-label="FPS xem trước"
+    title="Giới hạn FPS xem trước, không đổi FPS video xuất"
+    value={fps} onChange={e => setFps(e.target.value === '60' ? 60 : 30)}>
+    <option value={30}>30 FPS</option><option value={60}>60 FPS</option>
+  </select>
+}
+
 function HistoryButtons() {
   const canUndo = useEditor(s => s.canUndo || s.past.length > 0)
   const canRedo = useEditor(s => s.canRedo || s.future.length > 0)
@@ -91,7 +112,6 @@ function App() {
   const leftWidth = useWorkspaceStore((s) => s.leftWidth)
   const rightWidth = useWorkspaceStore((s) => s.rightWidth)
   const timelineHeight = useWorkspaceStore((s) => s.timelineHeight)
-  const overlayOpen = useWorkspaceStore((s) => s.overlayOpen)
   const preview = useWorkspaceStore((s) => s.preview)
   const [previewDelayed, setPreviewDelayed] = useState(false)
   const nativeConnected = preview?.state === 'ready'
@@ -207,7 +227,6 @@ function App() {
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', done, { once: true })
   }
-  const report = (message: string) => useWorkspaceStore.getState().setRenderError(message)
 
   return <main className={`studio-shell ${nativeConnected ? 'native-preview' : 'design-preview'}`} style={{ gridTemplateColumns: `minmax(210px,${leftWidth}px) 5px minmax(300px,1fr) 5px ${inspector ? `minmax(220px,${rightWidth}px)` : '0px'}`, gridTemplateRows: `56px minmax(230px,1fr) 5px ${timelineHeight}px 30px` }}>
     <header className="topbar panel-surface" style={{ gridColumn: '1 / -1' }}>
@@ -231,9 +250,8 @@ function App() {
             : 'Đang tải bản xem trước…'}
         </div> : !hasText && !hasSceneImages && !composition?.layers.length && <div className="viewport-center-copy"><div className="canvas-art" aria-hidden="true"><Icon name="wave" size={54}/><div className="preview-emblem"><span/><Icon name="spark" size={26}/></div><Icon name="wave" size={54}/></div><span className="canvas-label">LIVE CANVAS</span><p>The stage is ready for your first composition.</p><small>Import media or add a visualizer to get started</small></div>}
       </div>
-        {tab !== 'Đầu đề' && (overlayOpen ? <div className="airspace-card"><div className="airspace-top"><span className="airspace-icon"><Icon name="grid" size={16}/></span><span className="airspace-tag">OVERLAY TEST</span><button className="airspace-close" aria-label="Close overlay test" onClick={() => useWorkspaceStore.getState().setOverlayOpen(false)}><Icon name="close" size={13}/></button></div><strong>WebView stays interactive</strong><p>This menu floats over the DX12 preview surface.</p><div className="airspace-bottom"><span><span className="interactive-led"/> Click-through check</span><button onClick={() => report('Overlay click received — WebView hit-testing is active.')}>Test click <Icon name="arrowUpRight" size={11}/></button></div></div> : <button className="reopen-overlay" onClick={() => useWorkspaceStore.getState().setOverlayOpen(true)}><Icon name="grid" size={14}/> Show overlay test</button>)}
       </div>
-      <div className="transport-bar"><LiveMeters/><TransportControls surface="preview" duration={composition?.durationMs ?? 0}/></div>
+      <div className="transport-bar"><LiveMeters/><TransportControls surface="preview" duration={composition?.durationMs ?? 0}/><PreviewSpeed/></div>
     </section>
     <button className="resize-handle vertical" style={{ gridColumn: 4, gridRow: 2 }} aria-label="Resize inspector panel" onPointerDown={(e) => resizeStart('right', e)}/>
     <aside className="right-panel panel-surface" style={{ gridColumn: 5, gridRow: 2, display: inspector ? undefined : 'none' }}><PanelHeading icon={<Icon name="sliders"/>} title="Inspector"/><div className="inspector-body"><Inspector/><details><summary>Canvas · Preview</summary><div className="selection-badge"><span className="selection-icon"><Icon name="grid" size={16}/></span><span><strong>Composition</strong><small>Main canvas</small></span><span className="selection-state">ACTIVE</span></div><InspectorSection title="Canvas"><PropertyRow label="Aspect ratio"><span className="property-value">{aspect}</span></PropertyRow><PropertyRow label="Resolution"><span className="property-value">{composition ? [composition.width, composition.height].join(' × ') : '—'}</span></PropertyRow><PropertyRow label="Frame rate"><span className="property-value">{frameRate ?? '—'} <i>fps</i></span></PropertyRow></InspectorSection><InspectorSection title="Preview"><PropertyRow label="Graphics"><span className="status-value"><span/> {nativeConnected ? 'DirectX 12' : 'Design preview'}</span></PropertyRow><PropertyRow label="Display scale"><span className="property-value">{Math.round(dpiScale * 100)}<i>%</i></span></PropertyRow><PropertyRow label="Viewport"><span className="property-value">{lastRect}</span></PropertyRow></InspectorSection><button className="add-layer-button" onClick={addLayer}><Icon name="plus" size={15}/> Thêm đối tượng</button></details></div></aside>

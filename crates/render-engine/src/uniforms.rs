@@ -210,6 +210,18 @@ impl GlobalUniforms {
         }
     }
 
+    /// Low-mid (250–800 Hz) and high-mid (800–2000 Hz) alongside the existing
+    /// sub, bass and high meters. Inverse of spectrum_ranges on the 256-wide
+    /// GPU axis: round(256 * ln((Hz + 250) / 270) / ln(75)). Compute once
+    /// per frame over the smoothed bins, never in a per-pixel shader loop.
+    pub(crate) fn mid_peaks(&self) -> [f32; 2] {
+        let peak = |bins| {
+            self.spectrum.get(bins).unwrap_or(&[] as &[f32])
+                .iter().copied().fold(0.0, f32::max)
+        };
+        [peak(37..81), peak(81..126)]
+    }
+
     /// Byte layout of the spectrum storage buffer: bands then beat metrics.
     pub fn spectrum_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity((SPECTRUM_BAND_COUNT + 6) * 4);

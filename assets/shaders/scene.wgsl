@@ -26,6 +26,9 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         case 22u, 23u, 24u, 25u, 26u: {
             light = illustrated_stage(p, u32(params.options.x)) * tile_clearance(center);
         }
+        case 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u, 35u, 36u: {
+            light = studio_spectrum(p, u32(params.options.x)) * tile_clearance(center);
+        }
         default: {light = vec3<f32>(0.0);}
     }
     var color = textureSampleLevel(source_texture, linear_sampler, in.uv, 0.0).rgb + light * params.transform.w;

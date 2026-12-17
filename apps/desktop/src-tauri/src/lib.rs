@@ -5,6 +5,8 @@ mod exports;
 mod file_picker;
 mod renderer;
 mod preview_status;
+#[cfg(any(windows, test))]
+mod preview_schedule;
 #[cfg(windows)]
 mod window_chrome;
 #[cfg(windows)]
@@ -17,6 +19,25 @@ use tauri::{Emitter, Manager, State, WindowEvent};
 
 #[derive(Clone, Default)]
 struct ViewportStore(Arc<RwLock<Option<ViewportRect>>>);
+
+struct PreviewFps(std::sync::atomic::AtomicU32);
+
+impl Default for PreviewFps {
+    fn default() -> Self {
+        Self(std::sync::atomic::AtomicU32::new(30))
+    }
+}
+
+// Local UI preference only: never written to Project or its export profile.
+#[tauri::command]
+#[specta::specta]
+fn set_preview_fps(fps: u32, preview: State<'_, PreviewFps>) -> Result<(), AppError> {
+    if fps != 30 && fps != 60 {
+        return Err(AppError::validation("preview FPS must be 30 or 60"));
+    }
+    preview.0.store(fps, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
 
 #[tauri::command]
 #[specta::specta]
@@ -45,6 +66,7 @@ pub fn run() {
         .manage(exports::RenderQueue::new())
         .manage(inspector::Journal::default())
         .manage(ViewportStore::default())
+        .manage(PreviewFps::default())
         .manage(preview_status::PreviewStatus::default())
         .manage(editor::EditorState::default())
         .manage(editor::MicState::default())
@@ -102,6 +124,7 @@ fn binding_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             set_viewport_rect,
+            set_preview_fps,
             preview_status::watch_preview,
             file_picker::choose_scene_image,
             file_picker::choose_audio_file,

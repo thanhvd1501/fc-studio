@@ -17,6 +17,8 @@ async function mountNative(page, initial = { state: 'loading' }) {
         if (name === 'plugin:event|listen') return ++id
         if (name === 'editor_connect') return project
         if (name === 'set_viewport_rect') window.sentRect = args.rect
+        if (name === 'set_preview_fps') (window.previewFpsChanges ??= []).push(args.fps)
+        if (name === 'editor_update') (window.editorUpdates ??= []).push(args.project)
         if (name === 'watch_preview') {
           window.previewChannel = args.events
           args.events.onmessage(initial)
@@ -35,6 +37,8 @@ test('native startup stays opaque until a rendered frame and covers lost surface
   const shell = page.locator('.studio-shell')
   const publish = state => page.evaluate(state => window.previewChannel.onmessage({ state }), state)
   const fallback = frame.locator('.scene-photo-full')
+  const debugOverlay = page.locator('.center-stage').getByText(/overlay test/i)
+  await expect(debugOverlay).toHaveCount(0)
   await expect(frame).toHaveAttribute('aria-busy', 'true')
   await expect(shell).toHaveCSS('background-color', 'rgb(11, 13, 17)')
   await expect(fallback).toBeVisible()
@@ -44,6 +48,7 @@ test('native startup stays opaque until a rendered frame and covers lost surface
   await expect(frame).toHaveCSS('background-image', 'none')
   await expect(frame).toHaveAttribute('aria-busy', 'false')
   await expect(fallback).toHaveCount(0)
+  await expect(debugOverlay).toHaveCount(0)
   await publish('loading')
   await expect(shell).toHaveCSS('background-color', 'rgb(11, 13, 17)')
   await expect(fallback).toBeVisible()
@@ -68,4 +73,22 @@ test('early renderer failure retains an opaque preview and reports the cause', a
   await expect(frame).toHaveAttribute('aria-busy', 'false')
   await expect(page.locator('.studio-shell')).toHaveCSS('background-color', 'rgb(11, 13, 17)')
   await expect(frame.locator('.scene-photo-full')).toBeVisible()
+})
+
+test('preview FPS defaults to 30, persists locally and never edits export settings', async ({ page }) => {
+  await mountNative(page, { state: 'ready' })
+  const fps = page.getByRole('combobox', { name: 'FPS xem trước' })
+  await expect(fps).toHaveValue('30')
+  await expect.poll(() => page.evaluate(() => window.previewFpsChanges.at(-1))).toBe(30)
+  await page.setViewportSize({ width: 980, height: 640 })
+  const [control, transport] = await Promise.all([
+    fps.boundingBox(), page.locator('.transport-bar').boundingBox(),
+  ])
+  expect(control.x + control.width).toBeLessThanOrEqual(transport.x + transport.width)
+  await fps.selectOption('60')
+  await expect.poll(() => page.evaluate(() => window.previewFpsChanges.at(-1))).toBe(60)
+  await expect.poll(() => page.evaluate(() => window.editorUpdates?.length ?? 0)).toBe(0)
+  await page.reload()
+  await expect(fps).toHaveValue('60')
+  await expect.poll(() => page.evaluate(() => window.previewFpsChanges.at(-1))).toBe(60)
 })

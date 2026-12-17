@@ -266,7 +266,7 @@
 .studio-shell .resize-handle:hover:not(:disabled) { background-color: var(--accent); }
 
 /* Floating layers: no full-window backdrop blur when playing a video. */
-.studio-shell :is(.floating-menu, .export-dialog, .airspace-card, .preview-notice, button.reopen-overlay) {
+.studio-shell :is(.floating-menu, .export-dialog, .preview-notice) {
   color: #e0ecff;
   border: 1px solid var(--line-bright);
   border-radius: var(--card-radius);
@@ -274,8 +274,6 @@
   box-shadow: var(--rim), 0 9px 26px #01051166;
   backdrop-filter: none;
 }
-.studio-shell .viewport-zone .reopen-overlay:hover:not(:disabled) { background-color: #203448; }
-.studio-shell .airspace-card :is(p, .airspace-bottom, .airspace-tag) { color: #b8cce2; }
 .studio-shell .export-dialog {
   background: radial-gradient(ellipse 100% 60% at 0 0, #16839d27, transparent), #121928fa;
   border-radius: 16px;

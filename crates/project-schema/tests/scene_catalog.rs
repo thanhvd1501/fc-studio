@@ -9,6 +9,7 @@ use std::{
 #[serde(deny_unknown_fields)]
 struct Master {
     name: String,
+    description: Option<String>,
     background: Option<String>,
     moods: Vec<String>,
     scene: SceneFx,
@@ -99,6 +100,16 @@ fn every_catalog_entry_round_trips_in_a_project() -> Result<(), Box<dyn Error>> 
         ("neon-monoliths", Visualizer::NeonMonoliths),
         ("volcanic-resonance", Visualizer::VolcanicResonance),
         ("celestial-islands", Visualizer::CelestialIslands),
+        ("orbit-relay", Visualizer::OrbitRelay),
+        ("iris-weave", Visualizer::IrisWeave),
+        ("capsule-rail", Visualizer::CapsuleRail),
+        ("mirror-steps", Visualizer::MirrorSteps),
+        ("satin-delta", Visualizer::SatinDelta),
+        ("phase-scope", Visualizer::PhaseScope),
+        ("nova-dust", Visualizer::NovaDust),
+        ("photon-mesh", Visualizer::PhotonMesh),
+        ("studio-five", Visualizer::StudioFive),
+        ("quiet-wings", Visualizer::QuietWings),
     ]);
     let mut confirmed = 0;
     let originals = HashSet::from(["Golden Hour", "Glacier", "Velvet Dusk", "Midnight Neon"]);
@@ -106,6 +117,9 @@ fn every_catalog_entry_round_trips_in_a_project() -> Result<(), Box<dyn Error>> 
     assert!(masters.len() >= 6 + new_masters.len());
     for m in masters {
         assert!(!m.name.is_empty() && ids.insert(m.scene.preset.clone()));
+        if (m.scene.visualizer as u32) >= Visualizer::OrbitRelay as u32 {
+            assert!(m.description.as_ref().is_some_and(|s| !s.trim().is_empty()));
+        }
         assert_eq!(m.moods.len(), names.len(), "{}", m.name);
         assert_eq!(
             m.moods.iter().map(String::as_str).collect::<HashSet<_>>(),

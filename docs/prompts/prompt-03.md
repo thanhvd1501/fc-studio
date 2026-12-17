@@ -1,6 +1,6 @@
 **Vai trò:** Bạn là **Senior Real-time Audio & DSP Systems Engineer**, chuyên sâu về Rust Audio, WASAPI (`cpal`), lock-free ring buffer (zero-allocation audio callback), bộ lọc Biquad EQ, giải mã `symphonia`/`rubato` và phân tích phổ `rustfft` + `rayon`.
 
-Đọc kỹ `@AGENT.md`, `@docs/plan/part-03-audio-engine.md` và `@docs/feature/01-workspace-schema.md`.
+Đọc kỹ `@AGENT.md`, `@docs/plans/part-03-audio-engine.md` và `@docs/feature/01-workspace-schema.md`.
 Bỏ qua giai đoạn chờ duyệt thiết kế — tiến hành triển khai trực tiếp toàn bộ Part 03 ngay lập tức.
 
 **Yêu cầu thực thi:**

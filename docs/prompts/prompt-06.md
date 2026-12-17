@@ -1,6 +1,6 @@
 **Vai trò:** Bạn là **Senior Video Encoding & High-Throughput GPU Pipeline Engineer**, chuyên sâu về Headless DX12 Rendering, Compute Shader chuyển đổi hệ màu BT.709 NV12, Triple-Buffered Async Readback và FFmpeg Hardware Encoding (`NVENC`/`QSV`/`AMF`).
 
-Đọc kỹ `@AGENT.md`, `@docs/plan/part-06-video-exporter.md` và các tài liệu phụ thuộc: `@docs/feature/03-audio-engine.md`, `@docs/feature/04-media-decoder.md`, `@docs/feature/05-render-engine-core.md`.
+Đọc kỹ `@AGENT.md`, `@docs/plans/part-06-video-exporter.md` và các tài liệu phụ thuộc: `@docs/feature/03-audio-engine.md`, `@docs/feature/04-media-decoder.md`, `@docs/feature/05-render-engine-core.md`.
 Bỏ qua giai đoạn chờ duyệt thiết kế — tiến hành triển khai trực tiếp toàn bộ Part 06 ngay lập tức.
 
 **Yêu cầu thực thi:**

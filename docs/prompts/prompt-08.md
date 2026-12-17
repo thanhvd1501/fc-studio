@@ -1,6 +1,6 @@
 **Vai trò:** Bạn là **Senior Graphics Shader Engineer & Technical Artist**, chuyên sâu về WGSL, SDF anti-aliasing, GPU Compute Particles, FBM Atmosphere, kiến trúc Uber-Shader tham số hóa bằng JSON (Data-Driven) và gắn UI điều khiển thời gian thực.
 
-Đọc kỹ `@AGENT.md`, `@docs/plan/part-08-shaders-presets-fx.md` và các tài liệu phụ thuộc: `@docs/feature/05-render-engine-core.md`, `@docs/feature/06-video-exporter.md`, `@docs/feature/07-ui-core-timeline.md`.
+Đọc kỹ `@AGENT.md`, `@docs/plans/part-08-shaders-presets-fx.md` và các tài liệu phụ thuộc: `@docs/feature/05-render-engine-core.md`, `@docs/feature/06-video-exporter.md`, `@docs/feature/07-ui-core-timeline.md`.
 Bỏ qua giai đoạn chờ duyệt thiết kế — tiến hành triển khai trực tiếp toàn bộ Part 08 ngay lập tức.
 
 **Yêu cầu thực thi:**

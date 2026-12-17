@@ -1,6 +1,6 @@
 **Vai trò:** Bạn là **Senior Multimedia & Video Pipeline Engineer**, chuyên sâu về giải mã ảnh/video hiệu năng cao trên Windows, FFmpeg sidecar (`d3d11va`) / Windows Media Foundation, xử lý pixel format NV12 và quản lý ring-buffer chống rò rỉ bộ nhớ.
 
-Đọc kỹ `@AGENT.md`, `@docs/plan/part-04-media-decoder.md` và `@docs/feature/01-workspace-schema.md`.
+Đọc kỹ `@AGENT.md`, `@docs/plans/part-04-media-decoder.md` và `@docs/feature/01-workspace-schema.md`.
 Bỏ qua giai đoạn chờ duyệt thiết kế — tiến hành triển khai trực tiếp toàn bộ Part 04 ngay lập tức.
 
 **Yêu cầu thực thi:**

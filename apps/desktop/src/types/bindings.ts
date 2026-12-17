@@ -6,6 +6,7 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 /** Commands */
 export const commands = {
 	setViewportRect: (rect: ViewportRect, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_viewport_rect", { rect }, options)),
+	setPreviewFps: (fps: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_preview_fps", { fps }, options)),
 	watchPreview: (events: Channel<PreviewState>, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("watch_preview", { events }, options)),
 	/**  Pick an image path without copying the asset or granting WebView filesystem access. */
 	chooseSceneImage: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_scene_image", undefined, options)),
@@ -555,7 +556,7 @@ export type ViewportRect = {
 	dpiScale: number | null,
 };
 
-export type Visualizer = "radialBars" | "silkOscilloscope" | "dotMatrix3d" | "liquidWave" | "vinylVu" | "ecgRing" | "ecgLine" | "radialSpikes" | "dualMirrorWave" | "orbitPulseRing" | "neonCrown" | "prismHud" | "frostLotus" | "skylineFm" | "duneEcho" | "eclipseTransit" | "jadeCascade" | "tidalHelix" | "voltageGate" | "stereoDrift" | "polarCompass" | "violetVortex" | "synthwaveHighway" | "crystalForest" | "neonMonoliths" | "volcanicResonance" | "celestialIslands";
+export type Visualizer = "radialBars" | "silkOscilloscope" | "dotMatrix3d" | "liquidWave" | "vinylVu" | "ecgRing" | "ecgLine" | "radialSpikes" | "dualMirrorWave" | "orbitPulseRing" | "neonCrown" | "prismHud" | "frostLotus" | "skylineFm" | "duneEcho" | "eclipseTransit" | "jadeCascade" | "tidalHelix" | "voltageGate" | "stereoDrift" | "polarCompass" | "violetVortex" | "synthwaveHighway" | "crystalForest" | "neonMonoliths" | "volcanicResonance" | "celestialIslands" | "orbitRelay" | "irisWeave" | "capsuleRail" | "mirrorSteps" | "satinDelta" | "phaseScope" | "novaDust" | "photonMesh" | "studioFive" | "quietWings";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

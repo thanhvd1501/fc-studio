@@ -3,13 +3,21 @@ import { isTauri } from '@tauri-apps/api/core'
 import type { PreviewState } from '../types/bindings'
 
 export type PreviewAspect = '16:9' | '9:16' | '1:1' | 'FIT'
+export type PreviewFps = 30 | 60
+const previewFpsKey = 'fc-studio:preview-fps'
+
+function getPreviewFps(): PreviewFps {
+  try { return localStorage.getItem(previewFpsKey) === '60' ? 60 : 30 }
+  catch { return 30 }
+}
 
 type WorkspaceState = {
   aspect: PreviewAspect
+  previewFps: PreviewFps
+  setPreviewFps: (fps: PreviewFps) => void
   leftWidth: number
   rightWidth: number
   timelineHeight: number
-  overlayOpen: boolean
   menuOpen: boolean
   preview: PreviewState | null
   dpiScale: number
@@ -18,7 +26,6 @@ type WorkspaceState = {
   setAspect: (aspect: PreviewAspect) => void
   resetView: () => void
   setPanelSize: (side: 'left' | 'right' | 'timeline', size: number) => void
-  setOverlayOpen: (open: boolean) => void
   setMenuOpen: (open: boolean) => void
   setPreview: (preview: PreviewState) => void
   setDpiScale: (scale: number) => void
@@ -35,8 +42,13 @@ const initialView = {
 
 export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   ...initialView,
+  previewFps: getPreviewFps(),
+  setPreviewFps: (previewFps) => {
+    try { localStorage.setItem(previewFpsKey, String(previewFps)) }
+    catch { /* Restricted storage still allows a per-session preference. */ }
+    set({ previewFps })
+  },
   resetView: () => set(initialView),
-  overlayOpen: true,
   menuOpen: false,
   preview: isTauri() ? { state: 'loading' } : null,
   dpiScale: typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1,
@@ -48,7 +60,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     if (side === 'right') set({ rightWidth: Math.min(440, Math.max(220, size)) })
     if (side === 'timeline') set({ timelineHeight: Math.min(340, Math.max(140, size), Math.max(640, window.innerHeight) - 321) })
   },
-  setOverlayOpen: (overlayOpen) => set({ overlayOpen }),
   setMenuOpen: (menuOpen) => set({ menuOpen }),
   setPreview: (preview) => set({ preview }),
   setDpiScale: (dpiScale) => set({ dpiScale }),

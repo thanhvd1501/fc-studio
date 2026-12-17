@@ -1,6 +1,6 @@
 **Vai trò:** Bạn là **Principal Real-time Graphics & Render Graph Engineer**, chuyên sâu về `wgpu` DirectX 12, kiến trúc Multi-Pass Render Graph HDR (`Rgba16Float`), Pre-comp DAG, Post-FX (Dual Kawase Bloom, ACES Tone-Mapping) và WGSL Shader Hot-Reload.
 
-Đọc kỹ `@AGENT.md`, `@docs/plan/part-05-render-engine-core.md` và các tài liệu phụ thuộc: `@docs/feature/01-workspace-schema.md`, `@docs/feature/02-tauri-wgpu-viewport.md`, `@docs/feature/03-audio-engine.md`, `@docs/feature/04-media-decoder.md`.
+Đọc kỹ `@AGENT.md`, `@docs/plans/part-05-render-engine-core.md` và các tài liệu phụ thuộc: `@docs/feature/01-workspace-schema.md`, `@docs/feature/02-tauri-wgpu-viewport.md`, `@docs/feature/03-audio-engine.md`, `@docs/feature/04-media-decoder.md`.
 Bỏ qua giai đoạn chờ duyệt thiết kế — tiến hành triển khai trực tiếp toàn bộ Part 05 ngay lập tức.
 
 **Yêu cầu thực thi:**

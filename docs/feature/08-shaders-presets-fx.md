@@ -84,6 +84,25 @@ Trong **Viz → Master Presets**, chọn **Neon Crown** để xem tám cụm gai
 
 **Đèn sân khấu** trong Viz hoặc Nhanh bật/tắt riêng các chùm tia quét chéo từ hai bên. Đèn dùng cùng nhịp đã làm mượt, không phụ thuộc vào khí quyển hoặc độ mờ của sóng. Có thể bật đèn trên ECG và các master khác. Hai master mới đặt `stageLights: true`; dự án cũ không có trường này mặc định tắt.
 
+## Phổ nhạc · Studio
+
+Mở **Viz → Master Presets** hoặc **Inspector → Phòng thu → Thư viện mẫu 4K**. Các master có `description` tạo thẻ Studio trực tiếp từ catalog thay vì lưu thêm các chỉ số vào `studio.json`. Chọn **Nhà xây dựng** để đổi kích thước, vị trí, độ mờ, độ rung kick và số dải. Dùng Viz để đổi một trong 19 bảng màu. Tên, thông số và thứ tự các master trước đây không đổi.
+
+| Mẫu | Hình thái | Dải chính | Nhạc gợi ý |
+| --- | --- | --- | --- |
+| Orbit Relay | Vòng LED phân đoạn | Sub-bass, kick | House, techno |
+| Iris Weave | Hai đường vòng giao nhau | Low-mid, high-mid | Synth-pop, chillwave |
+| Capsule Rail | Cột bo tròn với chấm đỉnh | Bass, treble | Funk, R&B |
+| Mirror Steps | Bậc sáng phản chiếu | Bass, high-mid | EDM, electro |
+| Satin Delta | Dải lụa năm nếp | Low-mid, giọng hát | Ballad, soul |
+| Phase Scope | Hai đường hiện sóng | High-mid, transient | Breakbeat, pop |
+| Nova Dust | Hạt tỏa tròn | Sub-bass, kick, treble | Trap, dubstep |
+| Photon Mesh | Lưới điểm nổi | High-mid, treble | Future bass, lo-fi |
+| Studio Five | Năm thang năng lượng tương đối | Từ sub-bass đến treble | Broadcast, DJ |
+| Quiet Wings | Hai viền dọc, giữa thoáng | Mid, treble | Cinematic, video dọc |
+
+Các mẫu trên dùng `studio_spectra.wgsl` trong lượt Scene hiện có. Hai giá trị `color.zw` là đỉnh FFT đã làm mượt ở 250–800 Hz và 800–2000 Hz; ba dải còn lại lấy từ bộ phân tích hiện có (dưới 60 Hz, 60–250 Hz, trên 2 kHz). Thang Studio Five minh họa năng lượng, không phải máy đo LUFS. Mặc định FFT có attack 8 ms, release 90 ms; chấm đỉnh và hạt dùng xung có đuôi giảm dần. Không lấy đồng hồ để giả nhịp, nên khi im lặng vẫn thấy đường nét tĩnh. Trên PowerShell, đặt `$env:FC_STUDIO_HIRES='1'` trước bài kiểm thử `cargo test -p render-engine --test scene pulse_visualizers_render_distinct_audio_reactive_frames_on_gpu` để kiểm thêm 1080p ngang, dọc và 4K HDR (không phải benchmark FPS).
+
 ## Khí quyển
 
 Trong **Viz** hoặc **Nhanh → Khí quyển**, chọn Màn lụa cực quang, Nắng xuyên mây, Hào quang trăng, Bokeh trôi, Tinh vân, Vân sáng mặt nước, Đồi nhung hoặc Vệt sáng điện ảnh. Mỗi kiểu dùng bảng màu hiện tại, chừa ảnh giữa, giảm sáng ở vùng tiêu đề và các đỉnh phổ. Chọn **Tắt** để bỏ riêng khí quyển, không tắt hạt hay đèn sân khấu.

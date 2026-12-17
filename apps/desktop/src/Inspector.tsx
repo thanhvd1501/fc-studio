@@ -9,12 +9,27 @@ import {
 } from './types/bindings'
 import { addLayer, useEditor } from './stores/editor'
 import { useLayerSelection } from './stores/workspace'
-import { ClipControls, SceneSettings } from './SceneControls'
+import { ClipControls, SceneSettings, selectMaster } from './SceneControls'
 import masters from '../../../assets/presets/masters.json'
 import packs from '../../../assets/presets/studio.json'
 import shader from '../../../assets/shaders/layer.wgsl?raw'
 import { Icon } from './EditorUI'
 import './inspector.css'
+
+// Keep the original seven studio packs intact. New spectrum cards resolve
+// the master by ID, so inserting a preset never changes their selection.
+const spectrumIcons: Record<string, Parameters<typeof Icon>[0]['name']> = {
+  'orbit-relay': 'scope',
+  'iris-weave': 'disc',
+  'capsule-rail': 'sliders',
+  'mirror-steps': 'layers',
+  'satin-delta': 'aurora',
+  'phase-scope': 'wave',
+  'nova-dust': 'spark',
+  'photon-mesh': 'grid',
+  'studio-five': 'sliders',
+  'quiet-wings': 'beams',
+}
 
 function packIcon(pack: (typeof packs)[number]) {
   switch (pack.particles) {
@@ -285,6 +300,7 @@ export const Inspector = memo(function Inspector() {
   const tab = useLayerSelection(s => s.tab)
   const set = (tab: number) => useLayerSelection.setState({ tab })
   const p = useEditor((s) => (tab === 0 ? Boolean(s.project) : s.project))
+  const currentPreset = useEditor(s => tab === 0 ? s.project?.sceneFx?.preset : null)
   const [status, show] = useState('')
   const [busy, working] = useState(false)
   useEffect(() => {
@@ -352,6 +368,19 @@ export const Inspector = memo(function Inspector() {
               <span>{pack.name}<small>{masters[pack.master]?.name}</small></span>
             </button>
           ))}
+          <h4>Phổ nhạc · Studio</h4>
+          {masters.map((master, index) => master.description && (
+            <button
+              key={master.scene.preset}
+              className="pack-card spectrum-card"
+              aria-pressed={currentPreset === master.scene.preset}
+              onClick={() => selectMaster(index)}
+            >
+              <Icon name={spectrumIcons[master.scene.preset] ?? 'wave'} size={20} />
+              <span>{master.name}<small>{master.description}</small></span>
+            </button>
+          ))}
+          <button onClick={() => set(3)}>Tùy chỉnh phổ trong Nhà xây dựng</button>
         </>
       )}
       {typeof p === 'object' && tab === 1 && <Layers p={p} />}

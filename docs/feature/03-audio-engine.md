@@ -61,8 +61,9 @@ Preview and export share AudioFrameTable::filtered for the EQ spectrum. The edit
 
 ### EQ trong giao diện
 
-Nút **EQ** trên thanh công cụ mở bảng cân bằng âm thanh. Chọn một trong 10 mẫu hoặc dựng đường cong với tối đa 16 dải bell (peaking). Mỗi dải có công tắc riêng, tần số 20–20.000 Hz, mức tăng/cắt −18 đến +18 dB và Q từ 0,15 đến 12. Q thấp tác động lên dải rộng; Q cao tác động quanh vùng hẹp. Đồ thị biểu thị đáp tuyến của các bộ lọc, không phải phổ của bài nhạc đang phát.
+Nút **EQ** trên thanh công cụ mở bảng cân bằng âm thanh. Chọn một trong 18 mẫu (10 mẫu Thông dụng và 8 mẫu Remix / EDM), hoặc dựng đường cong với tối đa 16 dải bell (peaking). Mỗi dải có công tắc riêng, tần số 20–20.000 Hz, mức tăng/cắt −18 đến +18 dB và Q từ 0,15 đến 12. Q thấp tác động lên dải rộng; Q cao tác động quanh vùng hẹp. Đồ thị biểu thị đáp tuyến của các bộ lọc, không phải phổ của bài nhạc đang phát.
 
+- Nhóm **Remix / EDM** gồm Deep House, Warehouse Techno, Trance / Progressive, Drum & Bass, Dubstep / Bass Music, Future Bass, Hardstyle và Vocal Remix. Đây là các điểm xuất phát để cân chỉnh bản thu có sẵn, không phải hiệu ứng biến đổi thể loại. App không tự giới hạn đỉnh sau EQ; nếu bản gốc đã rất lớn, hãy giảm mức tăng và so sánh bằng Bypass.
 - **Âm thanh và phổ nhạc** điều chỉnh âm khi phát và xuất, đồng thời tác động đến hình phổ. **Chỉ phổ nhạc** giữ nguyên tiếng nhưng thay đổi hình phổ ở cả bản xem trước lẫn video xuất.
 - **Bypass** tắt lọc để nghe so sánh A/B, không mất cấu hình. **Đưa tất cả về 0 dB** giữ tần số, Q và trạng thái của từng dải. Chọn mẫu thay các dải hiện có, có thể **Undo / Redo**; cấu hình lưu cùng dự án.
 - Kéo thanh chỉnh cập nhật đường cong ngay, thả tay mới lưu một lần. Tiếng phát dùng bộ lọc mới sau khi xác nhận; phần phổ xử lý ở luồng nền, bỏ qua các thay đổi cũ còn chờ. Bản xuất luôn tính phổ từ cấu hình đã lưu hiện tại.

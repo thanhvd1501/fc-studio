@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from 'react'
 import { Icon } from './EditorUI'
-import { EQ_BOUNDS, EQ_PRESETS, MAX_EQ_BANDS, matchingPreset, presetBands, responseDb } from './eq-presets'
+import { EQ_BOUNDS, EQ_PRESET_GROUPS, EQ_PRESETS, MAX_EQ_BANDS, matchingPreset, presetBands, responseDb } from './eq-presets'
 import { useEditor } from './stores/editor'
 import type { AudioSettings_Serialize as Settings, BiquadBand } from './types/bindings'
 import './eq-studio.css'
@@ -141,8 +141,10 @@ export function EqStudio() {
     <ResponseGraph bands={preview} active={band ? index : -1} enabled={settings.eqEnabled}/>
     <label className="eq-select"><span>Mẫu EQ</span>
       <select value={currentPreset} onChange={e => choosePreset(e.target.value)}>
-        <option value="" disabled>{bands.length ? 'Tùy chỉnh' : 'Chọn 1 trong 10 mẫu EQ…'}</option>
-        {EQ_PRESETS.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        <option value="" disabled>{bands.length ? 'Tùy chỉnh' : `Chọn 1 trong ${EQ_PRESETS.length} mẫu EQ…`}</option>
+        {EQ_PRESET_GROUPS.map(group => <optgroup key={group.label} label={group.label}>
+          {group.presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </optgroup>)}
       </select>
     </label>
     <p className="eq-help">{preset?.description ?? 'Chọn mẫu làm điểm xuất phát hoặc thêm dải và tự chỉnh.'}</p>

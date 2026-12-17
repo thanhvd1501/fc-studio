@@ -22,7 +22,28 @@ export function WorkspacePanel({tab}:{tab:string}) {
 }
 export function LiveMeters() {
  const ref=useRef<HTMLCanvasElement>(null)
- useEffect(()=>{let id=0;const draw=()=>{const c=ref.current,ctx=c?.getContext('2d');if(c&&ctx){ctx.clearRect(0,0,c.width,c.height);ctx.fillStyle='#b7e8d9';ctx.font='12px monospace';ctx.fillText(`${(realtime.position/1000).toFixed(3)}s  ${realtime.fps.toFixed(1)} FPS`,5,16);ctx.fillRect(205,3,Math.min(1,realtime.left)*40,5);ctx.fillRect(205,12,Math.min(1,realtime.right)*40,5)}id=requestAnimationFrame(draw)};id=requestAnimationFrame(draw);return()=>cancelAnimationFrame(id)},[])
+ useEffect(() => {
+   const canvas = ref.current, ctx = canvas?.getContext('2d')
+   if (!canvas || !ctx) return
+   let id = 0, last = ''
+   const draw = () => {
+     const text = `${(realtime.position / 1000).toFixed(3)}s  ${realtime.fps.toFixed(1)} FPS`
+     const left = Math.min(1, realtime.left) * 40, right = Math.min(1, realtime.right) * 40
+     const signature = `${text}:${left}:${right}`
+     if (signature !== last) {
+       last = signature
+       ctx.clearRect(0, 0, canvas.width, canvas.height)
+       ctx.fillStyle = '#b7e8d9'
+       ctx.font = '12px monospace'
+       ctx.fillText(text, 5, 16)
+       ctx.fillRect(205, 3, left, 5)
+       ctx.fillRect(205, 12, right, 5)
+     }
+     id = requestAnimationFrame(draw)
+   }
+   id = requestAnimationFrame(draw)
+   return () => cancelAnimationFrame(id)
+ }, [])
  return <canvas ref={ref} width={250} height={22} aria-label="Timecode, renderer FPS and stereo VU"/>
 }
 export function StudioStatus() {
