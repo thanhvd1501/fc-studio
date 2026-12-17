@@ -6,7 +6,10 @@ mod media;
 pub use encoder::{preflight_output, prepare_destination, Encoders};
 use project_schema::*;
 use std::{
+    fs::File,
+    io::{BufWriter, Write},
     path::Path,
+    sync::Arc,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -22,6 +25,28 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), AppError> {
 }
 fn is_url(path: &str) -> bool {
     path.starts_with("https://") || path.starts_with("http://")
+}
+
+fn write_dj_pcm(samples: &[f32], cancel: &AtomicBool) -> Result<tempfile::TempPath, AppError> {
+    let path = tempfile::Builder::new()
+        .prefix("fc-dj-")
+        .suffix(".f32")
+        .tempfile()
+        .map_err(error)?
+        .into_temp_path();
+    let mut file = BufWriter::new(File::create(&path).map_err(error)?);
+    let mut bytes = Vec::with_capacity(16384);
+    for chunk in samples.chunks(4096) {
+        check_cancel(cancel)?;
+        bytes.clear();
+        for sample in chunk {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        file.write_all(&bytes).map_err(error)?;
+    }
+    file.flush().map_err(error)?;
+    drop(file);
+    Ok(path)
 }
 
 pub fn dimensions(config: &ExportConfig) -> (u32, u32) {
@@ -84,8 +109,15 @@ pub fn export(
             } else {
                 audio_engine::load_file(path)?
             };
-            let prepared = audio_engine::PreparedTrack::new(track, audio)?;
-            Ok::<_, AppError>((prepared.track.source, prepared.frame_table))
+            if let Some(dj) = audio_engine::dj::prepare(track.audio.samples(), audio, || cancel.load(Ordering::Acquire))? {
+                let pcm = if project.export_config.include_audio {
+                    Some(write_dj_pcm(&dj.samples, cancel)?)
+                } else { None };
+                Ok::<_, AppError>((track.source, dj.spectrum, pcm))
+            } else {
+                let prepared = audio_engine::PreparedTrack::new(track, audio)?;
+                Ok((prepared.track.source, Arc::new(prepared.frame_table), None))
+            }
         })
         .transpose()?;
     check_cancel(cancel)?;
@@ -96,14 +128,17 @@ pub fn export(
         codec,
         &project,
         frames,
-        prepared.as_ref().map(|p| p.0.as_str()),
+        prepared.as_ref().map(|(source, _, pcm)| match pcm {
+            Some(pcm) => encoder::AudioSource::DjPcm(pcm),
+            None => encoder::AudioSource::Original(source.as_str()),
+        }),
         &output,
         cancel,
         |pipe| {
             gpu.stream(
                 pipe,
                 &project,
-                prepared.as_ref().map(|p| &p.1),
+                prepared.as_ref().map(|p| p.1.as_ref()),
                 &mut media,
                 frames,
                 cancel,

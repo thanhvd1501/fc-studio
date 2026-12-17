@@ -237,7 +237,7 @@ function App() {
       <div className="top-actions"><HistoryButtons/><button className="icon-button" aria-label="Project options"><Icon name="dots"/></button><ExportQueue/></div>
     </header>
     <aside className="left-panel panel-surface" style={{ gridColumn: 1, gridRow: 2 }}>
-      <div hidden={!['Nhanh', 'Âm thanh'].includes(tab)}><AudioLibrary/></div>{tab === 'EQ' ? <EqStudio/> : tab === 'Nhanh' ? <details className="quick-settings" open><summary>Video lặp · Ảnh nền · Thiết lập nhanh</summary><WorkspacePanel tab={tab}/></details> : tab !== 'Âm thanh' && <WorkspacePanel tab={tab}/>}
+      <div hidden={!['Nhanh', 'Âm thanh'].includes(tab)}><AudioLibrary showDj={tab === 'Âm thanh'}/></div>{tab === 'EQ' ? <EqStudio/> : tab === 'Nhanh' ? <details className="quick-settings" open><summary>Video lặp · Ảnh nền · Thiết lập nhanh</summary><WorkspacePanel tab={tab}/></details> : tab !== 'Âm thanh' && <WorkspacePanel tab={tab}/>}
     </aside>
     <button className="resize-handle vertical" style={{ gridColumn: 2, gridRow: 2 }} aria-label="Resize project panel" onPointerDown={(e) => resizeStart('left', e)}/>
     <section className="center-stage" style={{ gridColumn: 3, gridRow: 2 }}>

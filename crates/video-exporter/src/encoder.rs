@@ -224,12 +224,17 @@ pub(super) fn temporary_output(dest: &Path) -> Result<tempfile::TempPath, AppErr
         .into_temp_path())
 }
 
+pub(crate) enum AudioSource<'a> {
+    Original(&'a str),
+    DjPcm(&'a Path),
+}
+
 pub fn encode(
     encoders: &Encoders,
     codec: &str,
     project: &Project,
     frames: u32,
-    source: Option<&str>,
+    source: Option<AudioSource<'_>>,
     output: &Path,
     cancel: &AtomicBool,
     render: impl FnOnce(Box<dyn Write + Send>) -> Result<(), AppError>,
@@ -251,26 +256,35 @@ pub fn encode(
         "pipe:0",
     ]);
     if let Some(audio) = source.filter(|_| config.include_audio) {
-        let audio_path = if is_url(audio) {
-            audio.into()
-        } else {
-            fs::canonicalize(audio)
-                .map_err(error)?
-                .to_string_lossy()
-                .into_owned()
-        };
-        cmd.args(["-i", &audio_path, "-map", "0:v:0", "-map", "1:a:0"]);
-        let mut filters = vec!["aresample=48000".to_string()];
-        let settings = &project.audio_settings;
-        if settings.eq_enabled && settings.eq_mode != EqApplicationMode::Track {
-            for b in settings.eq_bands.iter().filter(|b| b.enabled) {
-                filters.push(format!(
-                    "equalizer=f={}:t=q:w={}:g={}",
-                    b.frequency_hz, b.q, b.gain_db
-                ));
+        let mut filters = Vec::new();
+        match audio {
+            AudioSource::DjPcm(pcm) => {
+                cmd.args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i"]).arg(pcm);
+            }
+            AudioSource::Original(source) => {
+                let audio_path = if is_url(source) {
+                    source.into()
+                } else {
+                    fs::canonicalize(source)
+                        .map_err(error)?
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                cmd.args(["-i", &audio_path]);
+                filters.push("aresample=48000".to_string());
+                let settings = &project.audio_settings;
+                if settings.eq_enabled && settings.eq_mode != EqApplicationMode::Track {
+                    for b in settings.eq_bands.iter().filter(|b| b.enabled) {
+                        filters.push(format!(
+                            "equalizer=f={}:t=q:w={}:g={}",
+                            b.frequency_hz, b.q, b.gain_db
+                        ));
+                    }
+                }
+                filters.push(format!("volume={}dB", settings.master_gain_db));
             }
         }
-        filters.push(format!("volume={}dB", settings.master_gain_db));
+        cmd.args(["-map", "0:v:0", "-map", "1:a:0"]);
         filters.push(format!(
             "apad,atrim=end_sample={}",
             (u64::from(frames) * 48000 + u64::from(config.fps / 2)) / u64::from(config.fps)

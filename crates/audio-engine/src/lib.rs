@@ -5,6 +5,7 @@ pub mod automation;
 pub mod capture;
 pub mod clock;
 pub mod decode;
+pub mod dj;
 pub mod filters;
 pub mod playback;
 pub mod source;

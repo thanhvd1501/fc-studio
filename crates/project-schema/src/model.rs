@@ -149,6 +149,9 @@ impl Project {
     /// Validates invariants that are shared by the editor, renderer and exporter.
     pub fn validate(&self) -> Result<(), AppError> {
         self.lyric_document.validate()?;
+        if self.audio_settings.dj.is_some_and(|dj| dj.intensity > 100) {
+            return Err(AppError::validation("DJ intensity must be 0-100%"));
+        }
         if let Some(card) = &self.quick_metadata.title_card {
             card.validate()?;
         }
@@ -690,6 +693,8 @@ pub struct AudioSettings {
     pub eq_bands: Vec<BiquadBand>,
     pub eq_mode: EqApplicationMode,
     pub master_gain_db: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dj: Option<DjSettings>,
 }
 
 impl Default for AudioSettings {
@@ -701,8 +706,34 @@ impl Default for AudioSettings {
             eq_bands: Vec::new(),
             eq_mode: EqApplicationMode::Global,
             master_gain_db: 0.0,
+            dj: None,
         }
     }
+}
+
+impl AudioSettings {
+    /// The independently bypassable DJ processor never changes the PCM length.
+    pub fn active_dj(&self) -> Option<DjSettings> {
+        self.dj.filter(|dj| dj.enabled && dj.intensity != 0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DjSettings {
+    pub enabled: bool,
+    pub style: DjStyle,
+    pub intensity: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DjStyle {
+    Club,
+    Nonstop,
+    Festival,
+    BassRoom,
+    AfterHours,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]

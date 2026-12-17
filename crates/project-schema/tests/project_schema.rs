@@ -217,7 +217,8 @@ fn export_config_defaults_to_1080p_60fps_h264() {
 }
 
 #[test]
-fn independent_scene_images_round_trip_and_participate_in_undo() -> Result<(), Box<dyn std::error::Error>> {
+fn independent_scene_images_round_trip_and_participate_in_undo(
+) -> Result<(), Box<dyn std::error::Error>> {
     use project_schema::{CenterImage, CenterImageShape};
     let mut project = Project::from_json(&fixture())?;
     assert!(!project.quick_metadata.background_cover);
@@ -236,7 +237,10 @@ fn independent_scene_images_round_trip_and_participate_in_undo() -> Result<(), B
     })?;
     let initial = project.clone();
     let mut legacy = serde_json::to_value(&initial)?;
-    legacy["quickMetadata"]["centerImage"].as_object_mut().unwrap().remove("sizePercent");
+    legacy["quickMetadata"]["centerImage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("sizePercent");
     assert_eq!(Project::from_json(&legacy.to_string())?, initial);
     for size in [9, 101] {
         legacy["quickMetadata"]["centerImage"]["sizePercent"] = size.into();
@@ -250,10 +254,30 @@ fn independent_scene_images_round_trip_and_participate_in_undo() -> Result<(), B
         assert_eq!(Project::from_json(&project.to_json()?)?, project);
     }
     history.undo(&mut project)?;
-    assert_eq!(project.quick_metadata.center_image.as_ref().unwrap().size_percent, 10);
+    assert_eq!(
+        project
+            .quick_metadata
+            .center_image
+            .as_ref()
+            .unwrap()
+            .size_percent,
+        10
+    );
     history.redo(&mut project)?;
-    assert_eq!(project.quick_metadata.center_image.as_ref().unwrap().size_percent, 100);
-    for shape in [CenterImageShape::Square, CenterImageShape::RoundedSquare, CenterImageShape::Circle] {
+    assert_eq!(
+        project
+            .quick_metadata
+            .center_image
+            .as_ref()
+            .unwrap()
+            .size_percent,
+        100
+    );
+    for shape in [
+        CenterImageShape::Square,
+        CenterImageShape::RoundedSquare,
+        CenterImageShape::Circle,
+    ] {
         history.execute("Mask", &mut project, |p| {
             p.quick_metadata.center_image.as_mut().unwrap().shape = shape;
             Ok(())
@@ -265,9 +289,15 @@ fn independent_scene_images_round_trip_and_participate_in_undo() -> Result<(), B
         p.quick_metadata.background_cover = false;
         Ok(())
     })?;
-    assert_eq!(project.quick_metadata.center_image.as_ref().unwrap().shape, CenterImageShape::Circle);
+    assert_eq!(
+        project.quick_metadata.center_image.as_ref().unwrap().shape,
+        CenterImageShape::Circle
+    );
     history.undo(&mut project)?;
-    assert_eq!(project.quick_metadata.background_media, initial.quick_metadata.background_media);
+    assert_eq!(
+        project.quick_metadata.background_media,
+        initial.quick_metadata.background_media
+    );
     assert!(project.quick_metadata.background_cover);
     history.redo(&mut project)?;
     assert!(project.quick_metadata.background_media.is_none());
@@ -301,4 +331,32 @@ fn title_cards_round_trip_without_changing_legacy_or_timed_text() {
     assert!(Project::from_json(&invalid.to_string()).is_err());
     old.quick_metadata.title_card.as_mut().unwrap().artist.color = "#Hello!".into();
     assert!(old.to_json().is_err());
+}
+
+#[test]
+fn dj_settings_are_optional_and_roundtrip_without_mutating_other_audio() {
+    use project_schema::{DjSettings, DjStyle};
+    let mut legacy = Project::from_json(&fixture()).unwrap();
+    assert!(legacy.audio_settings.dj.is_none());
+    let old = legacy.audio_settings.clone();
+    let selected = DjSettings {
+        enabled: true,
+        style: DjStyle::Nonstop,
+        intensity: 68,
+    };
+    legacy.audio_settings.dj = Some(selected);
+    let text = legacy.to_json().unwrap();
+    assert!(text.contains("\"nonstop\""));
+    let mut reloaded = Project::from_json(&text).unwrap();
+    assert_eq!(reloaded.audio_settings.active_dj(), Some(selected));
+    reloaded.audio_settings.dj.as_mut().unwrap().enabled = false;
+    assert!(reloaded.audio_settings.active_dj().is_none());
+    assert_eq!(
+        reloaded.audio_settings.dj.as_mut().unwrap().style,
+        DjStyle::Nonstop
+    );
+    reloaded.audio_settings.dj.as_mut().unwrap().intensity = 101;
+    assert!(reloaded.validate().is_err());
+    reloaded.audio_settings.dj = None;
+    assert_eq!(reloaded.audio_settings, old);
 }

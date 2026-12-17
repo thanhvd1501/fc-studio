@@ -1,79 +1,14 @@
 #[cfg(any(windows, test))]
 use crate::preview_schedule::FrameKey;
-use project_schema::{AppError, AudioSettings, Project};
-use std::{
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc, Arc, Mutex,
-    },
-    time::Instant,
-};
+use audio_engine::dj::{PreviewEffects, PreviewStatus};
+use project_schema::{AppError, Project};
+use std::{sync::{Arc, Mutex}, time::Instant};
 use tauri::{
     ipc::{Channel, InvokeResponseBody, IpcResponse},
     State,
 };
 
 type EqTable = audio_engine::AudioFrameTable;
-
-struct EqAnalysis {
-    tx: mpsc::Sender<(u64, AudioSettings)>,
-    revision: Arc<AtomicU64>,
-    result: Arc<Mutex<Option<Arc<EqTable>>>>,
-}
-
-impl EqAnalysis {
-    fn new(samples: Arc<Vec<f32>>, initial: Option<EqTable>) -> Result<Self, AppError> {
-        let (tx, rx) = mpsc::channel::<(u64, AudioSettings)>();
-        let revision = Arc::new(AtomicU64::new(0));
-        let result = Arc::new(Mutex::new(initial.map(Arc::new)));
-        let latest = revision.clone();
-        let output = result.clone();
-        std::thread::Builder::new()
-            .name("editor-eq-analysis".into())
-            .spawn(move || {
-                while let Ok(mut request) = rx.recv() {
-                    // If edits arrived during the previous pass, analyze only the newest.
-                    for next in rx.try_iter() {
-                        request = next;
-                    }
-                    let (version, settings) = request;
-                    if latest.load(Ordering::Acquire) != version {
-                        continue;
-                    }
-                    let table = EqTable::filtered_samples(&samples, &settings)
-                        .ok()
-                        .flatten();
-                    let mut output = output.lock().unwrap_or_else(|e| e.into_inner());
-                    if latest.load(Ordering::Acquire) == version {
-                        *output = table.map(Arc::new);
-                    }
-                }
-            })
-            .map_err(|e| AppError::new("audio_eq", e.to_string()))?;
-        Ok(Self {
-            tx,
-            revision,
-            result,
-        })
-    }
-
-    fn request(&self, settings: &AudioSettings) -> Result<(), AppError> {
-        let mut result = self.result.lock().unwrap_or_else(|e| e.into_inner());
-        let version = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
-        // Don't show the previously selected curve while the new one is computed.
-        *result = None;
-        self.tx
-            .send((version, settings.clone()))
-            .map_err(|e| AppError::new("audio_eq", e.to_string()))
-    }
-
-    fn table(&self) -> Option<Arc<EqTable>> {
-        self.result
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-}
 
 pub struct EditorState(pub Mutex<Session>);
 pub struct Session {
@@ -82,13 +17,13 @@ pub struct Session {
     pub audio_settings: Option<std::sync::mpsc::Sender<project_schema::AudioSettings>>,
     pub peaks: Vec<(f32, f32)>,
     pub analysis: Option<audio_engine::AudioFrameTable>,
-    eq_analysis: Option<EqAnalysis>,
+    effects: Option<PreviewEffects>,
     pub samples: std::sync::Arc<Vec<f32>>,
     pub position: u32,
     pub playing: bool,
     pub tick: Instant,
     sent: Instant,
-    last_reported: Option<(u32, bool, bool)>,
+    last_reported: Option<(u32, bool, bool, u8)>,
     preview_revision: u64,
     pub channel: Option<Channel<EditorPacket>>,
 }
@@ -100,7 +35,7 @@ impl Default for EditorState {
             audio_settings: None,
             peaks: Vec::new(),
             analysis: None,
-            eq_analysis: None,
+            effects: None,
             samples: Default::default(),
             position: 0,
             playing: false,
@@ -155,11 +90,7 @@ impl Session {
             || self.position as f64 * fps / 1000.0,
             |clock| clock.current_frame() as f64 * fps / audio_engine::SAMPLE_RATE as f64,
         ) as u32;
-        let filtered = project
-            .audio_settings
-            .eq_enabled
-            .then(|| self.eq_analysis.as_ref().and_then(EqAnalysis::table))
-            .flatten();
+        let filtered = self.effects.as_ref().and_then(|fx| fx.table(project.audio_settings.eq_enabled));
         (FrameKey { revision: self.preview_revision, index: frame, filtered: filtered.is_some() }, filtered)
     }
 
@@ -194,7 +125,13 @@ impl Session {
         if self.position >= duration {
             self.playing = false;
         }
-        let report = (self.position, self.playing, fps > 0.0);
+        let audio = &self.project.audio_settings;
+        let dj_status = if audio.enabled && audio.track.is_some() && audio.active_dj().is_some() {
+            self.effects.as_ref().map_or(PreviewStatus::Idle, PreviewEffects::status)
+        } else {
+            PreviewStatus::Idle
+        } as u8;
+        let report = (self.position, self.playing, fps > 0.0, dj_status);
         if (!self.playing && self.last_reported == Some(report))
             || (self.last_reported.is_some() && now.duration_since(self.sent).as_secs_f64() < 1.0 / 60.0)
         {
@@ -203,13 +140,15 @@ impl Session {
         if let Some(channel) = &self.channel {
             self.sent = now;
             self.last_reported = Some(report);
-            let mut packet = Vec::with_capacity(17);
+            let mut packet = Vec::with_capacity(18);
             packet.extend(self.position.to_le_bytes());
             let start = self.position as usize * 48 * 2;
-            let end = (start + 1600).min(self.samples.len());
+            let mix = self.effects.as_ref().and_then(PreviewEffects::dj);
+            let meter = mix.as_ref().map_or(self.samples.as_slice(), |mix| mix.samples.as_slice());
+            let end = (start + 1600).min(meter.len());
             let mut vu = [0f32; 2];
             if self.playing && self.project.audio_settings.enabled && start < end {
-                for pair in self.samples[start..end].chunks_exact(2) {
+                for pair in meter[start..end].chunks_exact(2) {
                     vu[0] = vu[0].max(pair[0].abs());
                     vu[1] = vu[1].max(pair[1].abs());
                 }
@@ -219,6 +158,7 @@ impl Session {
             packet.extend(fps.to_le_bytes());
             // The PCM clock can stop before the composition when a track ends.
             packet.push(u8::from(self.playing));
+            packet.push(dj_status);
             if channel.send(EditorPacket(packet)).is_err() {
                 self.channel = None;
             }
@@ -247,18 +187,20 @@ pub fn editor_update(project: Project, state: State<'_, EditorState>) -> Result<
         .0
         .lock()
         .map_err(|_| AppError::new("editor", "Editor unavailable"))?;
-    if project.audio_settings.eq_bands != s.project.audio_settings.eq_bands {
-        audio_engine::filters::EqChain::from_settings(
-            &project.audio_settings,
-            audio_engine::SAMPLE_RATE as f32,
-        )
-        .map_err(|e| AppError::new("audio_eq", e))?;
-        if let Some(worker) = s
-            .eq_analysis
-            .as_ref()
-            .filter(|_| project.audio_settings.track.is_some())
-        {
-            worker.request(&project.audio_settings)?;
+    let audio = &project.audio_settings;
+    let previous = &s.project.audio_settings;
+    let eq_changed = audio.eq_bands != previous.eq_bands;
+    if eq_changed || audio.active_dj().is_some() {
+        audio_engine::filters::EqChain::from_settings(audio, audio_engine::SAMPLE_RATE as f32)
+            .map_err(|e| AppError::new("audio_eq", e))?;
+    }
+    let dj_change = audio.active_dj() != previous.active_dj()
+        || (audio.active_dj().is_some()
+            && (audio.eq_enabled != previous.eq_enabled || audio.eq_mode != previous.eq_mode
+                || audio.master_gain_db != previous.master_gain_db));
+    if eq_changed || dj_change {
+        if let Some(worker) = s.effects.as_ref().filter(|_| audio.track.is_some()) {
+            worker.request(audio)?;
         }
     }
     if let Some(tx) = s
@@ -275,7 +217,7 @@ pub fn editor_update(project: Project, state: State<'_, EditorState>) -> Result<
         s.samples = Default::default();
         s.peaks.clear();
         s.analysis = None;
-        s.eq_analysis = None;
+        s.effects = None;
     }
     s.project = project;
     s.preview_revision = s.preview_revision.wrapping_add(1);
@@ -324,20 +266,14 @@ pub async fn editor_audio(
         track.audio.frames() as u64,
     ));
     let worker_clock = clock.clone();
-    let settings = state
-        .0
-        .lock()
-        .map_err(|_| AppError::new("editor", "Editor unavailable"))?
-        .project
-        .audio_settings
-        .clone();
-    let filtered = audio_engine::AudioFrameTable::filtered(&track.audio, &settings)?;
-    let samples = std::sync::Arc::new(track.audio.into_samples());
+    let samples = Arc::new(track.audio.into_samples());
     let stored_samples = samples.clone();
+    let effects = PreviewEffects::new(stored_samples.clone())?;
+    let playback_fx = effects.source();
     let (tx, rx) = std::sync::mpsc::channel::<project_schema::AudioSettings>();
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        match audio_engine::PlaybackEngine::try_new(samples, worker_clock) {
+        match audio_engine::PlaybackEngine::with_effects(samples, worker_clock, Some(playback_fx)) {
             Ok(audio) => {
                 let _ = ready_tx.send(Ok(()));
                 while let Ok(settings) = rx.recv() {
@@ -360,17 +296,13 @@ pub async fn editor_audio(
         .map_err(|_| AppError::new("editor", "Editor unavailable"))?;
     tx.send(s.project.audio_settings.clone())
         .map_err(|_| AppError::new("audio", "Audio worker stopped"))?;
-    let same_bands = settings.eq_bands == s.project.audio_settings.eq_bands;
-    let eq_analysis = EqAnalysis::new(
-        stored_samples.clone(),
-        if same_bands { filtered } else { None },
-    )?;
-    if !same_bands {
-        eq_analysis.request(&s.project.audio_settings)?;
+    let settings = &s.project.audio_settings;
+    if settings.active_dj().is_some() || !settings.eq_bands.is_empty() {
+        effects.request(settings)?;
     }
     s.audio_settings = Some(tx);
     s.audio = Some(clock);
-    s.eq_analysis = Some(eq_analysis);
+    s.effects = Some(effects);
     s.samples = stored_samples;
     s.position = 0;
     s.playing = false;
@@ -384,6 +316,7 @@ pub async fn editor_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use project_schema::AudioSettings;
     #[test]
     fn asynchronous_eq_uses_latest_curve_and_clears_flat_settings() {
         let audio: Vec<f32> = (0..12_000)
@@ -404,14 +337,14 @@ mod tests {
         };
         let target = bands(-7.5);
         let expected = EqTable::filtered_samples(&audio, &target).unwrap().unwrap();
-        let worker = EqAnalysis::new(Arc::new(audio), None).unwrap();
+        let worker = PreviewEffects::new(Arc::new(audio)).unwrap();
         for n in 1..=4 {
             worker.request(&bands(n as f32)).unwrap();
         }
         worker.request(&target).unwrap();
         let deadline = Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            if let Some(table) = worker.table() {
+            if let Some(table) = worker.table(true) {
                 assert_eq!(*table, expected);
                 break;
             }
@@ -419,7 +352,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         worker.request(&bands(0.0)).unwrap();
-        assert!(worker.table().is_none());
+        assert!(worker.table(true).is_none());
     }
 
     #[test]

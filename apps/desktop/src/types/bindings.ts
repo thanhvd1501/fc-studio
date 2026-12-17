@@ -85,6 +85,7 @@ export type AudioSettings_Deserialize = {
 	eqBands: BiquadBand[],
 	eqMode: EqApplicationMode,
 	masterGainDb: number | null,
+	dj?: DjSettings | null,
 };
 
 export type AudioSettings_Serialize = {
@@ -94,6 +95,7 @@ export type AudioSettings_Serialize = {
 	eqBands: BiquadBand[],
 	eqMode: EqApplicationMode,
 	masterGainDb: number | null,
+	dj?: DjSettings,
 };
 
 export type BiquadBand = {
@@ -189,6 +191,14 @@ export type DerivedAsset = {
 	source: string,
 	path: string,
 };
+
+export type DjSettings = {
+	enabled: boolean,
+	style: DjStyle,
+	intensity: number,
+};
+
+export type DjStyle = "club" | "nonstop" | "festival" | "bassRoom" | "afterHours";
 
 export type EditorPacket = unknown;
 

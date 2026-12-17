@@ -1,5 +1,6 @@
 use crate::{
     clock::MasterClock,
+    dj::SharedEffects,
     filters::{EqChain, EqRoute},
     SAMPLE_RATE,
 };
@@ -24,6 +25,7 @@ struct OutputFrame {
     next: u64,
     dry: [f32; 2],
     stereo: [f32; 2],
+    wet: Option<(u64, [f32; 2])>,
 }
 
 fn output_error(error: impl ToString) -> AppError {
@@ -44,6 +46,14 @@ pub struct PlaybackEngine {
 
 impl PlaybackEngine {
     pub fn try_new(samples: Arc<Vec<f32>>, clock: Arc<MasterClock>) -> Result<Self, AppError> {
+        Self::with_effects(samples, clock, None)
+    }
+
+    pub fn with_effects(
+        samples: Arc<Vec<f32>>,
+        clock: Arc<MasterClock>,
+        preview_fx: Option<Arc<SharedEffects>>,
+    ) -> Result<Self, AppError> {
         if samples.len() % 2 != 0 {
             return Err(output_error("expected complete stereo frames"));
         }
@@ -72,6 +82,7 @@ impl PlaybackEngine {
         let callback_enabled = enabled.clone();
         let eq_enabled = Arc::new(AtomicBool::new(false));
         let callback_eq = eq_enabled.clone();
+        let callback_fx = preview_fx.clone();
         macro_rules! stream {
             ($sample:ty) => {
                 device.build_output_stream(
@@ -84,6 +95,7 @@ impl PlaybackEngine {
                             &transport,
                             &callback_eq,
                             callback_enabled.load(Ordering::Acquire),
+                            callback_fx.as_deref().map(SharedEffects::revision),
                         )
                     },
                     err,
@@ -135,6 +147,7 @@ impl PlaybackEngine {
                         thread::sleep(Duration::from_millis(1));
                         continue;
                     }
+                    let wet_source = preview_fx.as_deref().and_then(SharedEffects::wet);
                     for _ in 0..count {
                         let current = position as usize * 2;
                         let next = (position + 1).min(end - 1) as usize * 2;
@@ -151,6 +164,13 @@ impl PlaybackEngine {
                                 sample
                             };
                         }
+                        let wet = wet_source.as_ref().map(|(revision, audio)| {
+                            let interpolate = |ch| {
+                                let from = audio.samples[current + ch];
+                                from + (audio.samples[next + ch] - from) * mix
+                            };
+                            (*revision, [interpolate(0), interpolate(1)])
+                        });
                         fraction += SAMPLE_RATE as u64;
                         position = (position + fraction / rate as u64).min(end);
                         fraction %= rate as u64;
@@ -159,6 +179,7 @@ impl PlaybackEngine {
                             next: position,
                             stereo,
                             dry,
+                            wet,
                         });
                         if position == end {
                             break;
@@ -235,6 +256,7 @@ fn render<T: cpal::Sample + cpal::FromSample<f32>>(
     clock: &MasterClock,
     eq_enabled: &AtomicBool,
     enabled: bool,
+    dj_revision: Option<u64>,
 ) {
     for dest in out.chunks_mut(channels) {
         let mut stereo = [0.0; 2];
@@ -249,6 +271,11 @@ fn render<T: cpal::Sample + cpal::FromSample<f32>>(
                 // keeps preview, automation and the next audible frame in sync.
                 stereo = if !enabled {
                     [0.0; 2]
+                } else if let Some((_, wet)) = frame
+                    .wet
+                    .filter(|(revision, _)| Some(*revision) == dj_revision)
+                {
+                    wet
                 } else if eq_enabled.load(Ordering::Acquire) {
                     frame.stereo
                 } else {
@@ -282,15 +309,32 @@ mod tests {
             next: 1,
             dry: [1.0; 2],
             stereo: [1.0; 2],
+            wet: None,
         })
         .ok()
         .unwrap();
-        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true), true);
+        render(
+            &mut out,
+            2,
+            &mut rx,
+            &clock,
+            &AtomicBool::new(true),
+            true,
+            None,
+        );
         assert_eq!(out, [0; 2]);
         assert_eq!(rx.occupied_len(), 1);
         clock.seek_frame(1);
         clock.play();
-        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true), true);
+        render(
+            &mut out,
+            2,
+            &mut rx,
+            &clock,
+            &AtomicBool::new(true),
+            true,
+            None,
+        );
         assert_eq!(out, [0; 2]);
         assert_eq!(clock.current_frame(), 1);
         tx.try_push(OutputFrame {
@@ -298,13 +342,63 @@ mod tests {
             next: 2,
             dry: [0.0; 2],
             stereo: [0.5, -0.5],
+            wet: None,
         })
         .ok()
         .unwrap();
-        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true), true);
+        render(
+            &mut out,
+            2,
+            &mut rx,
+            &clock,
+            &AtomicBool::new(true),
+            true,
+            None,
+        );
         assert_eq!(out, [16384, -16384]);
         assert_eq!(clock.current_frame(), 2);
         assert!(!clock.is_playing());
+    }
+
+    #[test]
+    fn dj_queue_rejects_wet_frames_from_previous_revision_without_moving_the_clock() {
+        let clock = MasterClock::from_duration_frames(2);
+        let (mut tx, mut rx) = HeapRb::new(2).split();
+        for next in 1..=2 {
+            assert!(tx
+                .try_push(OutputFrame {
+                    generation: 0,
+                    next,
+                    dry: [0.25; 2],
+                    stereo: [0.5; 2],
+                    wet: Some((7, [0.7; 2])),
+                })
+                .is_ok());
+        }
+        clock.play();
+        let mut out = [0.0_f32; 2];
+        render(
+            &mut out,
+            2,
+            &mut rx,
+            &clock,
+            &AtomicBool::new(false),
+            true,
+            Some(7),
+        );
+        assert_eq!(out, [0.7; 2]);
+        assert_eq!(clock.current_frame(), 1);
+        render(
+            &mut out,
+            2,
+            &mut rx,
+            &clock,
+            &AtomicBool::new(true),
+            true,
+            Some(8),
+        );
+        assert_eq!(out, [0.5; 2]);
+        assert_eq!(clock.current_frame(), 2);
     }
 
     #[test]
@@ -318,15 +412,32 @@ mod tests {
                     next,
                     dry: [0.8; 2],
                     stereo: [0.5; 2],
+                    wet: None,
                 })
                 .is_ok());
         }
         let mut out = [1.0_f32; 2];
         clock.play();
-        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(true), false);
+        render(
+            &mut out,
+            2,
+            &mut rx,
+            &clock,
+            &AtomicBool::new(true),
+            false,
+            None,
+        );
         assert_eq!(out, [0.0; 2]);
         assert_eq!(clock.current_frame(), 1);
-        render(&mut out, 2, &mut rx, &clock, &AtomicBool::new(false), true);
+        render(
+            &mut out,
+            2,
+            &mut rx,
+            &clock,
+            &AtomicBool::new(false),
+            true,
+            None,
+        );
         assert_eq!(out, [0.8; 2]);
         assert_eq!(clock.current_frame(), 2);
     }

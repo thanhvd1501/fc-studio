@@ -54,8 +54,10 @@ function journal(action: 'edit' | 'undo' | 'redo', project: Project_Serialize | 
       if (id === version) useEditor.setState({ project: confirmed })
     })
 }
+const djPreviewStates = ['idle', 'preparing', 'ready', 'failed'] as const
 export const useEditor = create<{
   playing: boolean
+  djPreview: (typeof djPreviewStates)[number]
   canUndo: boolean
   canRedo: boolean
   project: Project_Serialize | null
@@ -67,6 +69,7 @@ export const useEditor = create<{
   commit: (project: Project_Serialize) => void
 }>((set, get) => ({
   playing: false,
+  djPreview: 'idle',
   canUndo: false,
   canRedo: false,
   project: null,
@@ -106,7 +109,7 @@ export const useEditor = create<{
     publish(p)
   },
 }))
-// Keep the render loop off React's update path. Only transport state edges
+// Keep the render loop off React's update path. Only transport and DJ state edges
 // change the controls; meter and playhead values stay on the mutable clock.
 function setPlaying(playing: boolean) {
   if (useEditor.getState().playing !== playing) useEditor.setState({ playing })
@@ -116,12 +119,15 @@ export async function connectEditor() {
   if (!isTauri()) return
   const channel = new Channel<unknown>()
   channel.onmessage = (packet) => {
-    if (!(packet instanceof ArrayBuffer) || (packet.byteLength !== 16 && packet.byteLength !== 17)) return
+    if (!(packet instanceof ArrayBuffer) || packet.byteLength < 16 || packet.byteLength > 18) return
     const v = new DataView(packet)
+    // Older desktop builds send only meters and, optionally, transport state.
+    const djPreview = packet.byteLength === 18 ? djPreviewStates[v.getUint8(17)] ?? 'idle' : 'idle'
+    if (useEditor.getState().djPreview !== djPreview) useEditor.setState({ djPreview })
     // Don't overwrite a new seek/replay with an earlier frame still in transit.
     if (!pendingTransports) {
       realtime.position = v.getUint32(0, true)
-      if (packet.byteLength === 17) setPlaying(v.getUint8(16) !== 0)
+      if (packet.byteLength >= 17) setPlaying(v.getUint8(16) !== 0)
       else if (waveform.duration && realtime.position >= waveform.duration) setPlaying(false)
     }
     realtime.left = v.getFloat32(4, true)

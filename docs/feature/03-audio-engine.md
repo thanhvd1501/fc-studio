@@ -68,3 +68,11 @@ Nút **EQ** trên thanh công cụ mở bảng cân bằng âm thanh. Chọn m�
 - **Bypass** tắt lọc để nghe so sánh A/B, không mất cấu hình. **Đưa tất cả về 0 dB** giữ tần số, Q và trạng thái của từng dải. Chọn mẫu thay các dải hiện có, có thể **Undo / Redo**; cấu hình lưu cùng dự án.
 - Kéo thanh chỉnh cập nhật đường cong ngay, thả tay mới lưu một lần. Tiếng phát dùng bộ lọc mới sau khi xác nhận; phần phổ xử lý ở luồng nền, bỏ qua các thay đổi cũ còn chờ. Bản xuất luôn tính phổ từ cấu hình đã lưu hiện tại.
 
+### DJ / Nhạc sàn
+
+Mở **Âm thanh → DJ / Nhạc sàn** để chọn **DJ / Club**, **Nonstop**, **Festival**, **Bass Room** hoặc **After Hours**. Đây là hiệu ứng xử lý một bài nhạc có sẵn: nén động, nhún theo những cú bass phát hiện trong bài, độ rộng stereo, drive mềm và tiếng vang ngắn khác nhau theo mẫu. **Cường độ** pha hiệu ứng; **Bypass** so sánh với âm thanh đang dùng (kể cả EQ nếu đã bật) và giữ lại cấu hình.
+
+Không thay đổi BPM, cao độ, điểm đầu/cuối, lời hát hoặc mốc timeline; không ghép bài tự động. Dự án lưu trạng thái, mẫu và cường độ, hỗ trợ Undo/Redo. Thiết lập chỉ-phổ của EQ vẫn chỉ thay phổ.
+
+Rust dùng cùng bộ xử lý PCM stereo 48 kHz cho loa khi xem trước, FFT và MP4. Sau khi chọn mẫu, phần nghe thử ban đầu dùng tín hiệu cũ không qua DJ cho đến khi xử lý nền xong. DSP không trộn âm thanh từ nguồn khác và giữ độ dài mẫu. Khi xuất, FFmpeg nhận đúng bản PCM đã xử lý trước khi mã hóa. Giới hạn đỉnh mẫu ở 0,84 (khoảng -1,5 dBFS) để chừa khoảng cho bộ mã hóa; đây không phải cam kết true-peak AAC.
+

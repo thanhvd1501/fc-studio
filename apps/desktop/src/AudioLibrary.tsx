@@ -1,3 +1,4 @@
+import { DjStudio } from './DjStudio'
 import { Icon } from './EditorUI'
 import { useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
@@ -5,7 +6,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { commands } from './types/bindings'
 import { useEditor, waveform, markAudioLoaded } from './stores/editor'
 export { waveform } from './stores/editor'
-export function AudioLibrary() {
+export function AudioLibrary({showDj}: {showDj: boolean}) {
   const [recording,setRecording]=useState(false)
   async function mic() { if(recording){const r=await commands.editorMicStop();if(r.status==='error')setMessage(r.error.message);return} setRecording(true);setMessage('Recording microphone (max 10 minutes)');try{const r=await commands.editorMic();if(r.status==='error')throw Error(r.error.message);await load(r.data)}catch(e){setMessage(String(e))}finally{setRecording(false)} }
   const [source,setSource]=useState(''),[query,setQuery]=useState(''),[message,setMessage]=useState('')
@@ -73,6 +74,7 @@ export function AudioLibrary() {
         if (e.currentTarget.files?.length) setMessage('Mở FC Studio trên Windows để nhập âm thanh vào dự án.')
         e.currentTarget.value=''
       }}/>}
+    {showDj && <DjStudio/>}
     <form className="audio-source" onSubmit={e=>{
       e.preventDefault()
       if (!picking) void load(source.trim())
