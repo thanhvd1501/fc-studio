@@ -27,7 +27,7 @@ test('40 clips: zoom, scrubbing and Canvas do not mutate DOM each frame', async 
  expect(results.mutations).toBe(0)
  expect(results.p95Ms).toBeLessThan(25)
  expect(results.meanFps).toBeGreaterThan(55)
- const canvas=page.locator('.timeline-panel canvas');const box=await canvas.boundingBox()
+ const canvas=page.locator('.timeline-tracks canvas');const box=await canvas.boundingBox()
  await page.mouse.move(box.x+100,box.y+40);await page.mouse.down();await page.mouse.move(box.x+180,box.y+40,{steps:15});await page.mouse.up()
  await page.getByRole('button',{name:'Undo',exact:true}).click()
  await page.getByRole('button',{name:'Redo',exact:true}).click()

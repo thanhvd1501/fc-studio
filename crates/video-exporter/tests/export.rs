@@ -291,6 +291,68 @@ fn karaoke_cue_boundaries_survive_mp4_encoding() -> TestResult {
     Ok(())
 }
 #[test]
+fn title_card_and_timed_lyrics_survive_mp4_encoding() -> TestResult {
+    let encoders = Encoders::detect()?;
+    let directory = tempfile::tempdir()?;
+    let output = directory.path().join("title-card.mp4");
+    let mut project = Project::default();
+    project.compositions[0].duration_ms = 1_000;
+    project.mood_palette.background = "#000000".into();
+    project.mood_palette.secondary = "#000000".into();
+    project.lyric_document.settings.in_ms = 0;
+    project.lyric_document.settings.out_ms = 0;
+    project.lyric_document.lines.push(project_schema::LyricLine {
+        id: "cue".into(),
+        start_ms: 250,
+        end_ms: 750,
+        text: "Những ánh sáng lấp lánh".into(),
+        words: Vec::new(),
+    });
+    let style = |x: f32, y: f32| serde_json::json!({
+        "x": x, "y": y, "width": 40, "height": 12, "fontSizePx": 60,
+        "fontFamily": "Segoe UI", "weight": 600, "align": "center", "color": "#FFFFFF"
+    });
+    project.quick_metadata.song_title = "Chạm sóng".into();
+    project.quick_metadata.artist_or_channel = "Mây Xanh".into();
+    project.quick_metadata.title_card = Some(serde_json::from_value(serde_json::json!({
+        "enabled": true, "templateId": "test",
+        "title": style(25., 20.), "artist": style(75., 20.),
+        "quotes": [
+            {"text": "Một sớm bình yên", "style": style(50., 40.)},
+            {"text": "Nắng tràn\nqua từng kẽ lá", "style": style(50., 60.)}
+        ]
+    }))?);
+    let config = project_schema::ExportConfig {
+        resolution: Resolution::Hd720p,
+        output_path: Some(output.to_string_lossy().into_owned()),
+        fps: 12,
+        include_audio: false,
+        ..Default::default()
+    };
+    let saved = Project::from_json(&project.to_json()?)?;
+    export(saved, config, &encoders, &AtomicBool::new(false), |_, _| {})?;
+    let decoded = Command::new(encoders.sidecar.ffmpeg_path())
+        .args(["-v", "error", "-i"]).arg(&output)
+        .args(["-vf", "scale=320:180", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"])
+        .output()?;
+    assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+    let plane = 320 * 180;
+    assert_eq!(decoded.stdout.len(), plane * 12);
+    for (frame, pixels) in decoded.stdout.chunks_exact(plane).enumerate() {
+        let visible = |x: usize, y: usize| {
+            (y - 10..y + 10)
+                .flat_map(|row| &pixels[row * 320 + x - 60..row * 320 + x + 60])
+                .filter(|&&v| v > 80)
+                .count() > 30
+        };
+        for (x, y) in [(80, 36), (240, 36), (160, 72), (160, 108)] {
+            assert!(visible(x, y), "missing static label ({x},{y}) in frame {frame}");
+        }
+        assert_eq!(visible(160, 145), (3..9).contains(&frame), "cue frame {frame}");
+    }
+    Ok(())
+}
+#[test]
 #[ignore = "three-minute hardware acceptance run"]
 fn full_hd_and_4k() -> TestResult {
     for resolution in [Resolution::FullHd1080p, Resolution::Uhd4K] {

@@ -1,56 +1,297 @@
-import { waveform } from './AudioLibrary'
-import { useEffect, useRef } from 'react'
-import { addLayer, connectEditor, realtime, transport, togglePlayback, useEditor, publish } from './stores/editor'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { addLayer, connectEditor, realtime, transport, togglePlayback, useEditor, publish, waveform } from './stores/editor'
+import { useLayerSelection, useWorkspaceStore } from './stores/workspace'
 import { Icon } from './EditorUI'
 import { TransportControls } from './TransportControls'
-import type { BlendMode } from './types/bindings'
-export function Timeline() {
-  const comp = useEditor(s => s.project?.compositions.find(c => c.id === s.project?.mainCompositionId))
-  const canvas = useRef<HTMLCanvasElement>(null)
+import { ROW, RULER, tracksFor, timecode, type Track } from './timelineTracks'
+import { drawClock, drawTracks, maxPan, panMs, type ClipDrag } from './timelineCanvas'
+import type { Atmosphere, Particles, BlendMode, Composition_Serialize as Composition, Project_Serialize as Project, Layer_Serialize as Layer } from './types/bindings'
+import './timeline.css'
 
-  const drag = useRef<{ id: string; edge: string; x: number; start: number; end: number; a: number; b: number } | null>(null)
-  const lastPreview = useRef(0)
-  const dragged = useRef('')
-  useEffect(() => { void connectEditor() }, [])
-  useEffect(() => {
-    const el = canvas.current; if (!el) return
-    let frame = 0
-    const draw = () => {
-      const ctx = el.getContext('2d'); if (!ctx) return
-      const w = el.clientWidth, h = el.clientHeight, dpr = devicePixelRatio
-      if (el.width !== Math.round(w*dpr) || el.height !== Math.round(h*dpr)) { el.width = Math.round(w*dpr); el.height = Math.round(h*dpr) }
-      ctx.setTransform(dpr,0,0,dpr,0,0); ctx.fillStyle = '#11141a'; ctx.fillRect(0,0,w,h)
-      const p = useEditor.getState().project, c = p?.compositions.find(c => c.id === p.mainCompositionId)
-      const scale = w / (c?.durationMs || 60000) * realtime.zoom
-      ctx.strokeStyle='rgba(255,255,255,.06)';ctx.beginPath();for(let y=22;y<h;y+=34){ctx.moveTo(0,y);ctx.lineTo(w,y)}ctx.stroke();
-      ctx.save();ctx.translate(-realtime.pan*scale,0);
-      ctx.font = '11px monospace'; ctx.fillStyle = '#9cabbc'
-      for (let x=Math.floor(realtime.pan*scale/80)*80; x<w+realtime.pan*scale; x+=80) { ctx.fillText(`${(x/scale/1000).toFixed(1)}s`, x+3, 15);ctx.beginPath();ctx.moveTo(x,22);ctx.lineTo(x,h);ctx.stroke() }
-      c?.layers.forEach((l,i) => { const d=drag.current?.id === l.id ? drag.current : null; const a=(d?.a ?? l.startMs)*scale,b=(d?.b ?? l.endMs)*scale; ctx.fillStyle=l.visible?'#22434e':'#29323e';ctx.fillRect(a,28+i*34,Math.max(1,b-a),27);ctx.fillStyle='#dce8f5';ctx.fillText(l.name,a+8,46+i*34);ctx.fillRect(a,28+i*34,3,27);ctx.fillRect(b-3,28+i*34,3,27) })
-      ctx.strokeStyle='#00d2d3';ctx.beginPath();waveform.peaks.forEach((v,i)=>{const x=i/waveform.peaks.length*waveform.duration*scale;ctx.moveTo(x,h-16+(v[0]||0)*12);ctx.lineTo(x,h-16+(v[1]||0)*12)});ctx.stroke();
-      ctx.fillStyle='#00d2d3';ctx.fillRect(realtime.position*scale,22,2,h);ctx.beginPath();ctx.moveTo(realtime.position*scale-5,18);ctx.lineTo(realtime.position*scale+7,18);ctx.lineTo(realtime.position*scale+1,27);ctx.closePath();ctx.fill()
-      ctx.restore();ctx.fillStyle='#00d2d3';ctx.fillRect(w-8,h-40,3,-Math.min(1,realtime.left)*40);ctx.fillRect(w-4,h-40,3,-Math.min(1,realtime.right)*40);
-      frame=requestAnimationFrame(draw)
-    }; frame=requestAnimationFrame(draw);return () => cancelAnimationFrame(frame)
-  }, [])
-  const editLayer = (id: string, fn: (l: NonNullable<typeof comp>['layers'][number]) => void) => useEditor.getState().edit(p => { const l=p.compositions.find(c=>c.id===p.mainCompositionId)?.layers.find(l=>l.id===id);if(l)fn(l) })
-  useEffect(() => { const key=(e: KeyboardEvent) => { if ((e.target as HTMLElement).closest('input,select,textarea')) return; if(e.code==='Space'){e.preventDefault();togglePlayback()} if(e.code==='Home'){e.preventDefault();transport(0)}if(e.code==='End'){e.preventDefault();const p=useEditor.getState().project;transport(p?.compositions.find(c=>c.id===p.mainCompositionId)?.durationMs||0,false)}if((e.ctrlKey||e.metaKey)&&e.code==='KeyZ'){e.preventDefault();if(e.shiftKey)useEditor.getState().redo();else useEditor.getState().undo()} };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key) },[])
-  return <section className="timeline-panel panel-surface" style={{gridColumn:'1 / -1',gridRow:4,overflow:'auto'}}>
-    <div className="timeline-heading"><strong>{comp?.name||'Main Comp'}</strong>{comp?.renderPasses.map(pass=><button key={pass.id} aria-pressed={pass.enabled} onClick={()=>useEditor.getState().edit(p=>{const x=p.compositions.flatMap(c=>c.renderPasses).find(x=>x.id===pass.id);if(x)x.enabled=!x.enabled})}>{pass.name}</button>)}<button onClick={()=>useEditor.getState().edit(p=>{const c=p.compositions.find(c=>c.id===p.mainCompositionId);c?.renderPasses.push({id:crypto.randomUUID(),name:'Pass',enabled:true,order:c.renderPasses.length})})}>+ Pass</button><TransportControls surface="timeline" duration={comp?.durationMs ?? 0}/><label>Zoom <input aria-label="Timeline zoom" type="range" min="1" max="10" step="0.1" defaultValue="1" onChange={e=>{realtime.zoom=Number(e.target.value)}}/></label><label>Pan<input aria-label="Timeline pan" type="range" min="0" max={comp?.durationMs||60000} defaultValue="0" onChange={e=>{realtime.pan=Number(e.target.value)}}/></label><button onClick={addLayer}>+ Thêm lớp</button></div>
-    <div className="timeline-tracks" style={{display:'grid',gridTemplateColumns:'330px 1fr',minHeight:Math.max(100,28+(comp?.layers.length||0)*34)}}><div className="layer-list" style={{paddingTop:28}}>{comp?.layers.map(l=><div key={l.id} draggable={!l.locked} onDragStart={()=>{dragged.current=l.id}} onDragOver={e=>e.preventDefault()} onDrop={()=>useEditor.getState().edit(p=>{const c=p.compositions.find(c=>c.id===p.mainCompositionId);if(!c)return;const from=c.layers.findIndex(x=>x.id===dragged.current),to=c.layers.findIndex(x=>x.id===l.id);if(from<0||to<0||c.layers[from]?.locked)return;const [item]=c.layers.splice(from,1);if(item)c.layers.splice(to,0,item)})} style={{height:34,display:'flex',gap:4,alignItems:'center'}}>
-      <button aria-label={`Visibility ${l.name}`} aria-pressed={l.visible} title={l.visible ? 'Ẩn lớp' : 'Hiện lớp'} onClick={()=>editLayer(l.id,x=>{x.visible=!x.visible})}>
-        <Icon name={l.visible ? 'eye' : 'eyeOff'}/>
-      </button>
-      <button aria-label={`Lock ${l.name}`} aria-pressed={l.locked} title={l.locked ? 'Mở khóa lớp' : 'Khóa lớp'} onClick={()=>editLayer(l.id,x=>{x.locked=!x.locked})}>
-        <Icon name={l.locked ? 'lock' : 'unlock'}/>
-      </button>
-      <span className="layer-name" title={l.name}>{l.name}</span>
-      <select disabled={l.locked} value={l.blendMode} onChange={e=>editLayer(l.id,x=>{x.blendMode=e.target.value as BlendMode})}>{['normal','screen','add','multiply','overlay'].map(v=><option key={v}>{v}</option>)}</select>
-      <button disabled={l.locked} title="Xóa lớp" aria-label={`Delete ${l.name}`} onClick={()=>useEditor.getState().edit(p=>{const c=p.compositions.find(c=>c.id===p.mainCompositionId);if(c)c.layers=c.layers.filter(x=>x.id!==l.id)})}>
-        <Icon name="trash" size={15}/>
-      </button>
-    </div>)}</div>
-    <canvas ref={canvas} style={{width:'100%',height:'100%',minWidth:0,touchAction:'none'}} onPointerDown={e=>{const el=e.currentTarget,r=el.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,scale=el.clientWidth/(comp?.durationMs||60000)*realtime.zoom,l=comp?.layers[Math.floor((y-28)/34)];el.setPointerCapture(e.pointerId);if(l&&x>=(l.startMs-realtime.pan)*scale-6&&x<=(l.endMs-realtime.pan)*scale+6){if(l.locked){el.releasePointerCapture(e.pointerId);return;}drag.current={id:l.id,edge:Math.abs(x-(l.startMs-realtime.pan)*scale)<7?'start':Math.abs(x-(l.endMs-realtime.pan)*scale)<7?'end':'move',x,start:l.startMs,end:l.endMs,a:l.startMs,b:l.endMs}}else transport(x/scale+realtime.pan)}} onPointerMove={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const d=drag.current,scale=e.currentTarget.clientWidth/(comp?.durationMs||60000)*realtime.zoom,x=e.clientX-e.currentTarget.getBoundingClientRect().left;if(!d){transport(x/scale+realtime.pan);return}const delta=Math.round((x-d.x)/scale),duration=comp?.durationMs||60000;if(d.edge==='start')d.a=Math.max(0,Math.min(d.end-1,d.start+delta));else if(d.edge==='end')d.b=Math.min(duration,Math.max(d.start+1,d.end+delta));else{d.a=Math.max(0,Math.min(duration-(d.end-d.start),d.start+delta));d.b=d.a+d.end-d.start}if(performance.now()-lastPreview.current>33){lastPreview.current=performance.now();const p=useEditor.getState().project;if(p){const draft=structuredClone(p),layer=draft.compositions.flatMap(c=>c.layers).find(l=>l.id===d.id);if(layer){layer.startMs=d.a;layer.endMs=d.b;publish(draft)}}}}} onPointerUp={e=>{const d=drag.current;if(d)editLayer(d.id,l=>{l.startMs=d.a;l.endMs=d.b});drag.current=null;e.currentTarget.releasePointerCapture(e.pointerId)}} onPointerCancel={()=>{drag.current=null;const p=useEditor.getState().project;if(p)publish(p)}}/>
+const blends: Record<BlendMode, string> = {
+  normal: 'Bình thường', screen: 'Làm sáng', add: 'Cộng', multiply: 'Nhân', overlay: 'Phủ',
+}
+const main = (p: Project) => p.compositions.find(c => c.id === p.mainCompositionId)
+const edit = (fn: (p: Project) => void) => useEditor.getState().edit(fn)
+function changeComp(fn: (c: Composition) => void) {
+  edit(p => { const c = main(p); if (c) fn(c) })
+}
+function editLayer(id: string, fn: (layer: Layer) => void) {
+  changeComp(c => { const layer = c.layers.find(l => l.id === id); if (layer) fn(layer) })
+}
+
+function shortcuts(e: KeyboardEvent) {
+  if (e.defaultPrevented || (e.target as HTMLElement).closest('input,select,textarea,[contenteditable=true]')) return
+  if (e.code === 'Space') { e.preventDefault(); togglePlayback() }
+  if (e.code === 'Home') { e.preventDefault(); transport(0) }
+  if (e.code === 'End') {
+    e.preventDefault()
+    const p = useEditor.getState().project
+    if (p) transport(main(p)?.durationMs ?? 0, false)
+  }
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
+    e.preventDefault()
+    if (e.shiftKey) useEditor.getState().redo()
+    else useEditor.getState().undo()
+  }
+}
+
+function reorder(from: number, to: number) {
+  if (from < 0 || from === to) return
+  changeComp(({ layers }) => {
+    if (!layers[from] || layers[from].locked || !layers[to]) return
+    const [item] = layers.splice(from, 1)
+    if (item) layers.splice(to, 0, item)
+  })
+}
+
+function LayerActions({ layer, index, count }: { layer: Layer; index: number; count: number }) {
+  const { locked, id, name } = layer
+  function duplicate() {
+    const copy = { ...structuredClone(layer), id: crypto.randomUUID(), name: name + ' · bản sao' }
+    changeComp(c => c.layers.splice(index + 1, 0, copy))
+    useLayerSelection.setState({ id: copy.id })
+  }
+  return <>
+    <select disabled={locked} value={layer.blendMode} aria-label={'Hòa trộn lớp ' + name}
+      onChange={e => editLayer(id, l => { l.blendMode = e.target.value as BlendMode })}>
+      {Object.entries(blends).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+    </select>
+    <div className="mc-actions">
+      <button disabled={locked || !index} title="Đưa lên" aria-label={'Đưa lên ' + name}
+        onClick={() => reorder(index, index - 1)}><Icon name="chevron" size={14}/></button>
+      <button disabled={locked || index === count - 1} title="Đưa xuống" aria-label={'Đưa xuống ' + name}
+        onClick={() => reorder(index, index + 1)}><Icon name="chevron" size={14}/></button>
+      <button disabled={locked} title="Nhân bản lớp" aria-label={'Nhân bản ' + name}
+        onClick={duplicate}><Icon name="copy" size={14}/></button>
+      <button aria-label={'Lock ' + name} aria-pressed={locked} title={locked ? 'Mở khóa lớp' : 'Khóa lớp'}
+        onClick={() => editLayer(id, l => { l.locked = !l.locked })}><Icon name={locked ? 'lock' : 'unlock'} size={14}/></button>
+      <button disabled={locked} title="Xóa lớp" aria-label={'Delete ' + name}
+        onClick={() => changeComp(c => { c.layers = c.layers.filter(x => x.id !== id) })}><Icon name="trash" size={14}/></button>
     </div>
+  </>
+}
+
+function Eye({ row, project }: { row: Track; project: Project }) {
+  const fx = project.sceneFx
+  // FX are stored as nullable options rather than independent layers. Keep
+  // the previous value for a reversible eye toggle during this session.
+  const previous = useRef<{ opacity: number; particles: Particles; atmosphere: Atmosphere }>({
+    opacity: 1, particles: 'stardust', atmosphere: 'horizon',
+  })
+  const { layer, key, visible, name } = row
+  if (!layer && !(key === 'title' && project.quickMetadata.titleCard) &&
+      !(fx && ['visualizer', 'lights', 'particles', 'atmosphere'].includes(key))) {
+    return <span className="mc-fixed" title="Thành phần của dự án"><Icon name="layers" size={14}/></span>
+  }
+  function toggle() {
+    if (layer) return editLayer(layer.id, l => { l.visible = !l.visible })
+    edit(p => {
+      if (key === 'title' && p.quickMetadata.titleCard) p.quickMetadata.titleCard.enabled = !visible
+      const s = p.sceneFx
+      if (!s) return
+      const saved = previous.current
+      if (key === 'lights') s.stageLights = !visible
+      if (key === 'visualizer') {
+        if (s.opacity) saved.opacity = s.opacity
+        s.opacity = visible ? 0 : saved.opacity
+      }
+      if (key === 'particles') {
+        if (s.particles) saved.particles = s.particles
+        s.particles = visible ? null : saved.particles
+      }
+      if (key === 'atmosphere') {
+        if (s.atmosphere) saved.atmosphere = s.atmosphere
+        s.atmosphere = visible ? null : saved.atmosphere
+      }
+    })
+  }
+  return <button aria-label={'Visibility ' + name} aria-pressed={visible} title={visible ? 'Ẩn lớp' : 'Hiện lớp'}
+    onClick={toggle}><Icon name={visible ? 'eye' : 'eyeOff'} size={16}/></button>
+}
+
+export function Timeline({ openTab, showInspector }: { openTab: (tab: string) => void; showInspector: () => void }) {
+  const project = useEditor(s => s.project)
+  const comp = project && main(project)
+  const duration = comp?.durationMs || 60000
+  const tracks = useMemo(() => project && comp ? tracksFor(project, comp) : [], [project, comp])
+  const id = useLayerSelection(s => s.id)
+  const [scene, setScene] = useState('')
+  const selected = scene && tracks.some(t => t.key === scene) ? scene : 'layer:' + id
+  const [zoom, setZoom] = useState(realtime.zoom)
+  const [pan, setPan] = useState(realtime.pan)
+  const height = useWorkspaceStore(s => s.timelineHeight)
+  const scroll = useRef<HTMLDivElement>(null)
+  const clock = useRef<HTMLCanvasElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const drag = useRef<ClipDrag | null>(null)
+  const dragged = useRef('')
+  const lastPreview = useRef(0)
+  useEffect(() => {
+    void connectEditor()
+    window.addEventListener('keydown', shortcuts)
+    return () => window.removeEventListener('keydown', shortcuts)
+  }, [])
+  useEffect(() => {
+    const el = canvas.current, timer = clock.current, viewport = scroll.current
+    if (!el || !timer || !viewport) return
+    let frame = 0, last = ''
+    const draw = () => {
+      const signature = [el.clientWidth, el.clientHeight, devicePixelRatio, viewport.scrollTop,
+        realtime.zoom, realtime.pan, realtime.position, realtime.left, realtime.right,
+        drag.current?.a, drag.current?.b, waveform.duration, waveform.peaks.length].join(':')
+      if (signature !== last) {
+        drawClock(timer, duration)
+        drawTracks(el, tracks, duration, viewport.scrollTop, drag.current, selected)
+        last = signature
+      }
+      frame = requestAnimationFrame(draw)
+    }
+    draw()
+    return () => cancelAnimationFrame(frame)
+  }, [duration, tracks, selected])
+  useEffect(() => {
+    const reset = () => setScene('')
+    return useLayerSelection.subscribe(reset)
+  }, [])
+
+  function inspect(layerId: string) {
+    useLayerSelection.setState({ id: layerId, tab: 1 })
+    showInspector()
+  }
+  function choose(row: Track) {
+    if (row.layer) inspect(row.layer.id)
+    else if (row.tab) { setScene(row.key); openTab(row.tab) }
+  }
+  function add() {
+    addLayer()
+    const p = useEditor.getState().project
+    const l = p && main(p)?.layers.at(-1)
+    if (l) {
+      inspect(l.id)
+      requestAnimationFrame(() => scroll.current?.querySelector('.mc-row.is-selected')?.scrollIntoView({ block: 'nearest' }))
+    }
+  }
+  function locate(e: PointerEvent<HTMLCanvasElement>) {
+    const el = e.currentTarget, box = el.getBoundingClientRect()
+    const x = e.clientX - box.left, y = e.clientY - box.top
+    const scale = el.clientWidth / duration * realtime.zoom
+    const index = Math.floor((y + (scroll.current?.scrollTop ?? 0) - RULER) / ROW)
+    return { x, scale, time: Math.min(duration, panMs(duration) + x / scale), row: y >= RULER ? tracks[index] : undefined }
+  }
+  function down(e: PointerEvent<HTMLCanvasElement>) {
+    if (!e.isPrimary || e.button !== 0) return
+    const { x, time, scale, row } = locate(e)
+    const l = row?.layer
+    if (l && time >= l.startMs - 6 / scale && time <= l.endMs + 6 / scale) {
+      useLayerSelection.setState({ id: l.id })
+      if (l.locked) return
+      const start = Math.abs(time - l.startMs) * scale, end = Math.abs(time - l.endMs) * scale
+      drag.current = { id: l.id, edge: start < 7 && start <= end ? 'start' : end < 7 ? 'end' : 'move',
+        x, start: l.startMs, end: l.endMs, a: l.startMs, b: l.endMs }
+    } else {
+      if (row) setScene(row.key)
+      transport(time)
+    }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  function move(e: PointerEvent<HTMLCanvasElement>) {
+    const { x, time, scale, row } = locate(e)
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
+      const l = row?.layer
+      const over = l && time >= l.startMs - 6 / scale && time <= l.endMs + 6 / scale
+      const edge = l && Math.min(Math.abs(time - l.startMs), Math.abs(time - l.endMs)) * scale < 7
+      e.currentTarget.style.cursor = !over ? 'crosshair' : l.locked ? 'not-allowed' : edge ? 'ew-resize' : 'grab'
+      return
+    }
+    const d = drag.current
+    if (!d) return transport(time)
+    const delta = Math.round((x - d.x) / scale)
+    if (d.edge === 'start') d.a = Math.max(0, Math.min(d.end - 1, d.start + delta))
+    else if (d.edge === 'end') d.b = Math.min(duration, Math.max(d.start + 1, d.end + delta))
+    else {
+      d.a = Math.max(0, Math.min(duration - (d.end - d.start), d.start + delta))
+      d.b = d.a + d.end - d.start
+    }
+    if (project && performance.now() - lastPreview.current > 33) {
+      lastPreview.current = performance.now()
+      const draft = structuredClone(project), layer = main(draft)?.layers.find(l => l.id === d.id)
+      if (layer && !layer.locked) { layer.startMs = d.a; layer.endMs = d.b; publish(draft) }
+    }
+  }
+  function finish(e: PointerEvent<HTMLCanvasElement>) {
+    if (!e.isPrimary) return
+    const d = drag.current
+    drag.current = null
+    if (!d) return
+    if (e.type === 'pointerup' && (d.a !== d.start || d.b !== d.end)) {
+      editLayer(d.id, l => { if (!l.locked) { l.startMs = d.a; l.endMs = d.b } })
+    } else if (project) publish(project)
+  }
+  const panLimit = maxPan(duration, zoom)
+  const expanded = height >= Math.min(340, Math.max(640, window.innerHeight) - 321)
+  return <section className="timeline-panel panel-surface mc" aria-label="Main Comp"
+    style={{ '--mc-row': ROW + 'px', '--mc-ruler': RULER + 'px' } as CSSProperties}>
+    <div className="timeline-heading">
+      <strong title={comp?.name}><Icon name="layers" size={17}/><span>{comp?.name || 'Main Comp'}</span><b>{tracks.length}</b></strong>
+      <div className="mc-passes">
+        {comp?.renderPasses.map(pass => <button key={pass.id} aria-pressed={pass.enabled} onClick={() => changeComp(c => {
+          const x = c.renderPasses.find(x => x.id === pass.id)
+          if (x) x.enabled = !x.enabled
+        })}>{pass.name}</button>)}
+        <button onClick={() => changeComp(c => c.renderPasses.push({
+          id: crypto.randomUUID(), name: 'Pass', enabled: true, order: c.renderPasses.length,
+        }))}>+ Pass</button>
+      </div>
+      <canvas className="mc-clock" ref={clock} width={184} height={26} aria-label={'Vị trí / thời lượng ' + timecode(duration, true)}/>
+      <TransportControls surface="timeline" duration={comp?.durationMs ?? 0}/>
+      <label>Zoom <input aria-label="Timeline zoom" type="range" min="1" max="10" step="0.1" value={zoom}
+        onChange={e => {
+          setZoom(realtime.zoom = e.currentTarget.valueAsNumber)
+          setPan(realtime.pan = panMs(duration))
+        }}/><output>{zoom.toFixed(1)}×</output></label>
+      <label>Pan<input aria-label="Timeline pan" type="range" min="0" max={panLimit} disabled={!panLimit}
+        value={Math.min(pan, panLimit)} onChange={e => setPan(realtime.pan = e.currentTarget.valueAsNumber)}/></label>
+      <button className="mc-add" disabled={!comp} onClick={add}>+ Thêm lớp</button>
+      <button className="mc-expand" title={expanded ? 'Thu gọn Main Comp' : 'Mở rộng Main Comp'}
+        onClick={() => useWorkspaceStore.getState().setPanelSize('timeline', expanded ? 266 : 340)}><Icon name="expand"/></button>
+    </div>
+    <div className="mc-viewport"><div className="timeline-tracks" ref={scroll}>
+      <div className="layer-list">
+        <header className="mc-header"><span/><span title="Hiển thị"><Icon name="eye" size={14}/></span>
+          <span>#</span><span>Lớp / nguồn</span><span>Chế độ</span><span>Thao tác</span></header>
+        {project && tracks.map((row, index) => {
+          const layer = row.layer, name = row.name
+          const hint = name + ' · ' + row.info + ' · ' + (row.tab ?? 'Inspector')
+          return <div className={'mc-row' + (selected === row.key ? ' is-selected' : '')} data-track={row.key}
+            data-visible={row.visible} key={row.key + ':' + project.id + ':' + project.sceneFx?.preset}
+            style={{ '--mc-color': row.color } as CSSProperties} draggable={!!layer && !layer.locked}
+            onDragStart={e => { if (layer) { dragged.current = layer.id; e.dataTransfer.effectAllowed = 'move' } }}
+            onDragEnd={() => { dragged.current = '' }}
+            onDragOver={e => { if (layer && dragged.current) e.preventDefault() }}
+            onDrop={e => {
+              if (!comp || !layer || !dragged.current) return
+              e.preventDefault()
+              reorder(comp.layers.findIndex(l => l.id === dragged.current), index)
+              dragged.current = ''
+            }}>
+            <span className={layer && !layer.locked ? 'mc-grip' : ''}/>
+            <Eye row={row} project={project}/>
+            <span className="mc-index"><i/>{index + 1}</span>
+            <button className="mc-name" title={hint} aria-label={'Chỉnh ' + name} onClick={() => choose(row)}>
+              {row.thumbnail ? <img src={row.thumbnail} alt="" draggable={false}/> : <Icon name={row.icon} size={15}/>}
+              <span className="layer-name">{name}</span>
+            </button>
+            {layer ? <LayerActions layer={layer} index={index} count={comp?.layers.length ?? 0}/> : <>
+              <span className="mc-info" title={row.info}>{row.info}</span>
+              <button className="mc-link" onClick={() => choose(row)} aria-label={'Mở ' + row.tab + ' · ' + name}>
+                {row.tab}<Icon name="arrowUpRight" size={12}/></button>
+            </>}
+          </div>
+        })}
+      </div>
+      <canvas ref={canvas} aria-label="Thước thời gian và các đoạn của Main Comp"
+        onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}/>
+    </div></div>
   </section>
 }

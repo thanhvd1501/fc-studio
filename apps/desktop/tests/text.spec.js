@@ -120,3 +120,117 @@ test('font picker handles unavailable family, cancel, local file and quoted Wind
   await expect(panel.getByRole('alert')).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => window.fontCommits.at(-1)?.settings.fontFiles)).toEqual([path])
 })
+
+test('drag and style title, artist and several quotes without altering karaoke', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate(async project => {
+    const { useEditor } = await import('/src/stores/editor.ts')
+    useEditor.setState({ project, past: [], future: [] })
+  }, fixture)
+  await page.getByRole('button', { name: 'Đầu đề', exact: true }).click()
+  const panel = page.locator('.type-studio')
+  const snapshot = () => page.evaluate(async () => {
+    const { useEditor } = await import('/src/stores/editor.ts')
+    const { project, past } = useEditor.getState()
+    return { meta: project.quickMetadata, cues: project.lyricDocument.lines, undo: past.length }
+  })
+  await expect(page.locator('.airspace-card')).toHaveCount(0)
+  await expect(panel.getByLabel('Hiện chữ')).not.toBeChecked()
+  const tiles = panel.getByRole('group', { name: 'Mẫu bố cục chữ' }).getByRole('button')
+  await expect(tiles).toHaveCount(10)
+  await panel.getByLabel('Tên bài hát').fill('Đêm không lời')
+  await panel.getByLabel('Tác giả / Nghệ sĩ').fill('Hà Giang')
+  await panel.getByLabel('Trích dẫn 1', { exact: true }).fill('Đừng quên\nnhững mùa mưa')
+  await panel.getByRole('button', { name: '+ Trích dẫn' }).click()
+  await panel.getByLabel('Trích dẫn 2', { exact: true }).fill('Tháng sáu.')
+  const boxes = page.locator('.type-overlay .type-box')
+  await expect(boxes).toHaveCount(4)
+  const unique = new Set()
+  for (const tile of await tiles.all()) {
+    await tile.click()
+    const { meta } = await snapshot()
+    expect(meta.songTitle).toBe('Đêm không lời')
+    expect(meta.artistOrChannel).toBe('Hà Giang')
+    expect(meta.titleCard.quotes.map(q => q.text)).toEqual(['Đừng quên\nnhững mùa mưa', 'Tháng sáu.'])
+    const { title, artist, quotes } = meta.titleCard
+    const rects = [title, artist, ...quotes.map(q => q.style)]
+    unique.add(JSON.stringify(rects.map(r => [r.x, r.y])))
+    for (const r of rects) {
+      expect(Math.min(r.x, 100 - r.x) * 2).toBeGreaterThanOrEqual(r.width - .01)
+      expect(Math.min(r.y, 100 - r.y) * 2).toBeGreaterThanOrEqual(r.height - .01)
+    }
+  }
+  expect(unique.size).toBe(10)
+  await tiles.first().click()
+  const frame = await page.locator('.viewport-frame').boundingBox()
+  const title = page.getByRole('button', { name: 'Di chuyển Tên bài hát' })
+  const before = await snapshot()
+  const start = await title.boundingBox()
+  const x = start.x + start.width / 2, y = start.y + start.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + frame.width * .2, y - frame.height * .15, { steps: 8 })
+  await page.mouse.up()
+  const after = await snapshot()
+  expect(after.undo).toBe(before.undo + 1)
+  expect(after.meta.titleCard.title.x).toBeCloseTo(70, 0)
+  expect(after.meta.titleCard.title.y).toBeCloseTo(33.3, 0)
+  expect(after.meta.titleCard.artist).toEqual(before.meta.titleCard.artist)
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  expect((await snapshot()).meta).toEqual(before.meta)
+  await page.getByRole('button', { name: 'Redo', exact: true }).click()
+  expect((await snapshot()).meta).toEqual(after.meta)
+  await boxes.nth(1).press('Shift+ArrowDown')
+  await panel.getByLabel('Phông riêng').selectOption('Georgia')
+  await panel.getByLabel('Cỡ tối đa (px)').fill('43')
+  await panel.getByLabel('Cỡ tối đa (px)').press('Enter')
+  await panel.getByText('Vị trí và khung chữ (%)').click()
+  await panel.getByLabel('Tâm X').fill('0')
+  await panel.getByLabel('Tâm X').press('Enter')
+  const edited = await snapshot()
+  expect(edited.meta.titleCard.artist).toMatchObject({ fontFamily: 'Georgia', fontSizePx: 43, x: 7.25, y: 41.9 })
+  expect(edited.meta.titleCard.title).toEqual(after.meta.titleCard.title)
+  expect(edited.cues).toEqual(fixture.lyricDocument.lines)
+  await panel.getByLabel('Hiện chữ').uncheck()
+  await expect(boxes).toHaveCount(0)
+  await panel.getByLabel('Hiện chữ').check()
+  await panel.getByRole('button', { name: 'Xóa trích dẫn 1' }).click()
+  await expect(boxes).toHaveCount(3)
+  await expect(boxes.last()).toHaveText('Tháng sáu.')
+  await page.getByRole('button', { name: 'Viz', exact: true }).click()
+  await expect(boxes.first()).toHaveText('Đêm không lời')
+  await expect(page.getByRole('button', { name: 'Di chuyển Tên bài hát' })).toHaveCount(0)
+})
+
+test('blank title card, preview fit and narrow layout', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate(async project => {
+    const { useEditor } = await import('/src/stores/editor.ts')
+    project.quickMetadata = { ...project.quickMetadata, artistOrChannel: '', songTitle: '', backgroundMedia: null }
+    project.lyricDocument.lines = []
+    useEditor.setState({ project, past: [], future: [] })
+  }, fixture)
+  await page.getByRole('button', { name: 'Đầu đề', exact: true }).click()
+  const panel = page.locator('.type-studio')
+  await panel.getByRole('button', { name: 'Điền chữ mẫu' }).click()
+  await expect(page.locator('.type-box')).toHaveCount(3)
+  for (const aspect of ['16:9', '9:16', '1:1']) {
+    await page.getByRole('button', { name: 'Preview aspect ratio' }).click()
+    await page.getByRole('menuitem').filter({ hasText: aspect }).click()
+    await expect.poll(() => page.locator('.type-box span').evaluateAll(nodes =>
+      nodes.every(node => node.scrollWidth <= node.parentElement.clientWidth + 1 &&
+        node.scrollHeight <= node.parentElement.clientHeight + 1))).toBeTruthy()
+    if (aspect === '16:9' && process.env.TITLE_CARD_CAPTURE) await page.screenshot({ path: process.env.TITLE_CARD_CAPTURE })
+  }
+  await page.setViewportSize({ width: 980, height: 640 })
+  await page.evaluate(async () => {
+    const { useWorkspaceStore } = await import('/src/stores/workspace.ts')
+    useWorkspaceStore.getState().setPanelSize('left', 210)
+  })
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await panel.getByRole('button', { name: 'Xóa trích dẫn 1' }).click()
+  await expect(page.locator('.type-box')).toHaveCount(2)
+  await panel.getByRole('button', { name: '+ Trích dẫn' }).click()
+  await panel.getByLabel('Trích dẫn 1', { exact: true }).fill('Lại tìm nhau')
+  await expect(page.locator('.type-box').last()).toHaveText('Lại tìm nhau')
+})

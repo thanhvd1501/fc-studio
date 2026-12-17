@@ -30,7 +30,7 @@ const initialView = {
   aspect: '16:9',
   leftWidth: 340,
   rightWidth: 286,
-  timelineHeight: 196,
+  timelineHeight: 266,
 } as const
 
 export const useWorkspaceStore = create<WorkspaceState>((set) => ({
@@ -46,7 +46,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   setPanelSize: (side, size) => {
     if (side === 'left') set({ leftWidth: Math.min(420, Math.max(210, size)) })
     if (side === 'right') set({ rightWidth: Math.min(440, Math.max(220, size)) })
-    if (side === 'timeline') set({ timelineHeight: Math.min(340, Math.max(140, size)) })
+    if (side === 'timeline') set({ timelineHeight: Math.min(340, Math.max(140, size), Math.max(640, window.innerHeight) - 321) })
   },
   setOverlayOpen: (overlayOpen) => set({ overlayOpen }),
   setMenuOpen: (menuOpen) => set({ menuOpen }),
@@ -55,3 +55,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   setLastRect: (lastRect) => set({ lastRect }),
   setRenderError: (renderError) => set({ renderError }),
 }))
+
+// Inspector and Main Comp share UI selection, never project/undo state.
+export const useLayerSelection = create<{ id: string; tab: number }>(() => ({ id: '', tab: 0 }))

@@ -29,7 +29,7 @@ export const presetBands = (preset: EqPreset): BiquadBand[] =>
 export function matchingPreset(bands: readonly BiquadBand[]): string {
   return EQ_PRESETS.find(({ curve }) => curve.length === bands.length && curve.every(([hz, db, q], i) => {
     const band = bands[i]
-    return band?.enabled && band.frequencyHz === hz && band.gainDb === db && Math.abs((band.q ?? 0) - q) < 1e-4
+    return band?.enabled && band.frequencyHz === hz && Math.abs((band.gainDb ?? 0) - db) < 1e-4 && Math.abs((band.q ?? 0) - q) < 1e-4
   }))?.id ?? ''
 }
 

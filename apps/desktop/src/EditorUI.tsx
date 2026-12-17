@@ -1,6 +1,14 @@
 import type { ReactNode } from 'react'
 
 const paths = {
+  type: <path d="M4 8V4h16v4M12 4v16m-4 0h8"/>,
+  picture: <><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m4 18 5-5 3 3 5-6 4 5"/></>,
+  copy: <><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></>,
+  expand: <path d="M14 4h6v6m0-6-7 7M4 14v6h6m-6 0 7-7"/>,
+  aurora: <><path d="M3 9q5-9 9-3t9 0M3 14q5-9 9-3t9 0M3 19q5-9 9-3t9 0"/></>,
+  disc: <><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12a6 6 0 0 1 6-6m6 6a6 6 0 0 1-6 6"/></>,
+  beams: <path d="m3 5 9 14 9-14M8 3l4 16 4-16M9 21h6"/>,
+  scope: <><circle cx="12" cy="12" r="8"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4m-6-4-4 4"/></>,
   search: <><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></>,
   mic: <><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/></>,
   pause: <path d="M7 5h3v14H7zm7 0h3v14h-3z" fill="currentColor" stroke="none"/>,

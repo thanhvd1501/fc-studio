@@ -11,7 +11,8 @@ import {CenterImageSize, DEFAULT_CENTER_SIZE, SceneImageGallery, sceneImageLabel
 import {commands, type CenterImageShape} from './types/bindings'
 import type {Atmosphere, SceneFx_Serialize as Scene, TransitionStyle, TitleLayout, Project_Serialize as Project} from './types/bindings'
 
-const atmospheres = {
+export const particles = {champagne:'Bụi sâm panh',embers:'Than hồng nhung',stardust:'Bụi sao tinh tú',flares:'Pháo sáng 4 cánh',neonRain:'Mưa Neon'}
+export const atmospheres = {
   horizon: 'Sương mù chân trời', aurora: 'Sương mù cực quang', smoke: 'Khói sân khấu',
   gold: 'Rò rỉ vàng', prism: 'Prism Flare', dream: 'Cảnh giấc mơ',
   silkCurtain: 'Màn lụa cực quang', sunShafts: 'Nắng xuyên mây',
@@ -81,7 +82,7 @@ export function SceneSettings({project:p,quick}: {project:Project,quick:boolean}
     {(['X','Y'] as const).map((axis,i)=><Slider key={axis} label={axis} value={(s.position[i]??0)*100} min={-100} max={100} change={v=>update(s=>{s.position[i]=v/100})}/>)}
     <div className="scene-grid">{['Trái','Giữa','Phải'].map((name,i)=><button key={name} onClick={()=>update(s=>{s.position=[(i-1)*0.25,0]})}>{name}</button>)}</div>
     <label>Hạt bụi<select value={p.sceneFx?.particles??''} onChange={e=>update(s=>{s.particles=e.target.value as Scene['particles'] || null})}>
-      <option value="">Tắt</option>{Object.entries({champagne:'Bụi sâm panh',embers:'Than hồng nhung',stardust:'Bụi sao tinh tú',flares:'Pháo sáng 4 cánh',neonRain:'Mưa Neon'}).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+      <option value="">Tắt</option>{Object.entries(particles).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
     <Slider label="Gió" value={(s.wind??0)*100} min={-100} max={100} change={v=>update(s=>{s.wind=v/100})}/>
     <label>Khí quyển<select value={p.sceneFx?.atmosphere??''} onChange={e=>update(s=>{s.atmosphere=e.target.value as Scene['atmosphere'] || null})}>
       <option value="">Tắt</option>{Object.entries(atmospheres).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>

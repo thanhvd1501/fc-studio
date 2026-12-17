@@ -274,3 +274,31 @@ fn independent_scene_images_round_trip_and_participate_in_undo() -> Result<(), B
     assert!(project.quick_metadata.center_image.is_some());
     Ok(())
 }
+
+#[test]
+fn title_cards_round_trip_without_changing_legacy_or_timed_text() {
+    let mut old = Project::from_json(&fixture()).unwrap();
+    assert!(old.quick_metadata.title_card.is_none());
+    let lyrics = old.lyric_document.clone();
+    let style = serde_json::json!({
+        "x": 50.0, "y": 45.0, "width": 21.0, "height": 10.0, "align": "center",
+        "fontFamily": "Segoe UI", "fontSizePx": 65, "color": "#f4FeFF", "weight": 700,
+    });
+    let card = serde_json::json!({
+        "enabled": true, "templateId": "lotus", "title": style, "artist": style,
+        "quotes": [{ "text": "Trời xanh\nGió ngừng", "style": style }]
+    });
+    old.quick_metadata.title_card = Some(serde_json::from_value(card).unwrap());
+    let mut project = Project::from_json(&old.to_json().unwrap()).unwrap();
+    assert_eq!(project, old);
+    assert_eq!(project.lyric_document, lyrics);
+    let card = project.quick_metadata.title_card.as_mut().unwrap();
+    card.quotes[0].style.x = f32::NAN;
+    assert!(project.validate().is_err());
+    let mut invalid = serde_json::to_value(&old).unwrap();
+    let slot = &mut invalid["quickMetadata"]["titleCard"];
+    slot["quotes"] = serde_json::json!(vec![slot["quotes"][0].clone(); 7]);
+    assert!(Project::from_json(&invalid.to_string()).is_err());
+    old.quick_metadata.title_card.as_mut().unwrap().artist.color = "#Hello!".into();
+    assert!(old.to_json().is_err());
+}

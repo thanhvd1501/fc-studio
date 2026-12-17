@@ -8,11 +8,24 @@ import {
   type Signal,
 } from './types/bindings'
 import { addLayer, useEditor } from './stores/editor'
+import { useLayerSelection } from './stores/workspace'
 import { ClipControls, SceneSettings } from './SceneControls'
 import masters from '../../../assets/presets/masters.json'
 import packs from '../../../assets/presets/studio.json'
 import shader from '../../../assets/shaders/layer.wgsl?raw'
+import { Icon } from './EditorUI'
 import './inspector.css'
+
+function packIcon(pack: (typeof packs)[number]) {
+  switch (pack.particles) {
+    case 'champagne': return 'spark'
+    case 'neonRain': return 'film'
+    case 'embers': return 'disc'
+    case 'flares': return 'beams'
+    case 'stardust': return 'wave'
+    default: return pack.atmosphere === 'horizon' ? 'scope' : 'aurora'
+  }
+}
 
 const edit = (fn: (p: Project) => void) => useEditor.getState().edit(fn)
 const main = (p: Project) => p.compositions.find((c) => c.id === p.mainCompositionId)
@@ -73,7 +86,8 @@ function Code({
 }
 
 function Layers({ p }: { p: Project }) {
-  const [id, select] = useState('')
+  const id = useLayerSelection(s => s.id)
+  const select = (id: string) => useLayerSelection.setState({ id })
   const layers = main(p)?.layers ?? []
   const l = layers.find((v) => v.id === id) ?? layers.at(-1)
   function change(fn: (v: Layer) => void) {
@@ -268,7 +282,8 @@ function Layers({ p }: { p: Project }) {
 }
 
 export const Inspector = memo(function Inspector() {
-  const [tab, set] = useState(0)
+  const tab = useLayerSelection(s => s.tab)
+  const set = (tab: number) => useLayerSelection.setState({ tab })
   const p = useEditor((s) => (tab === 0 ? Boolean(s.project) : s.project))
   const [status, show] = useState('')
   const [busy, working] = useState(false)
@@ -321,6 +336,7 @@ export const Inspector = memo(function Inspector() {
           {packs.map((pack) => (
             <button
               key={pack.name}
+              className="pack-card"
               onClick={() =>
                 edit((d) => {
                   const scene = masters[pack.master]!.scene
@@ -332,8 +348,8 @@ export const Inspector = memo(function Inspector() {
                 })
               }
             >
-              {pack.name}
-              <small>{masters[pack.master]?.name}</small>
+              <Icon name={packIcon(pack)} size={20} />
+              <span>{pack.name}<small>{masters[pack.master]?.name}</small></span>
             </button>
           ))}
         </>

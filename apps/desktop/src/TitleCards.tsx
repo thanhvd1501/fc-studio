@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { create } from 'zustand'
 import { publish, useEditor } from './stores/editor'
-import type { QuickMetadata_Serialize as Metadata, TitleCard, TitleStyle } from './types/bindings'
+import type { QuickMetadata_Serialize as Metadata, TitleCard } from './types/bindings'
 import {
   applyTemplate, boxCenter, nextQuoteStyle, selectedStyle, titleTemplates,
-  type TitleLayer, type TitleTemplate,
+  type TitleLayer, type TitleTemplate, type TitleStyle,
 } from './titleTemplates'
 import './title-cards.css'
 
@@ -12,7 +12,7 @@ const useSelection = create<{ layer: TitleLayer }>(() => ({ layer: 'title' }))
 const select = (layer: TitleLayer) => useSelection.setState({ layer })
 const first = titleTemplates[0]!
 const names = { title: 'Tên bài hát', artist: 'Tác giả / Nghệ sĩ' }
-const example = { title: 'Biển đêm', artist: 'HÀ LINH', quote: 'Có người vẫn chờ bình minh.' }
+const example = { title: 'Biển đêm', artist: 'HÀ LINH', quote: 'Để sóng hát thay lời' }
 const fonts = ['Segoe UI', 'Arial', 'Georgia', 'Times New Roman', 'Consolas', 'Tahoma', 'Verdana']
 
 function layerName(layer: TitleLayer) {
@@ -39,7 +39,7 @@ function TemplateTile({ template, active }: { template: TitleTemplate; active: b
         const x = item.x + (item.align === 'left' ? -item.width / 2 : item.align === 'right' ? item.width / 2 : 0)
         return <text key={key} x={x * 1.6} y={item.y * .9} dominantBaseline="central"
           textAnchor={item.align === 'left' ? 'start' : item.align === 'right' ? 'end' : 'middle'}
-          fontWeight={item.weight} fill={item.color} fontFamily={item.fontFamily} fontSize={item.fontSizePx / 10}>
+          fontWeight={item.weight} fill={item.color} fontFamily={item.fontFamily} fontSize={Math.max(key === 'title' ? 7 : 4.5, item.fontSizePx / 10)}>
           {key === 'quote' ? 'Bình minh' : example[key]}
         </text>
       })}
@@ -276,11 +276,11 @@ export function TitleOverlay({ editing, native }: { editing: boolean; native: bo
   const meta = useEditor(s => s.project?.quickMetadata)
   const card = meta?.titleCard
   if (!meta || !card?.enabled || (native && !editing)) return null
-  const handle = (key: TitleLayer, text: string, style: TitleStyle) => text.trim() &&
-    <TitleHandle key={key} layer={key} text={text} style={style} editing={editing} native={native}/>
+  const handle = (key: TitleLayer, text: string) => text.trim() &&
+    <TitleHandle key={key} layer={key} text={text} style={selectedStyle(card, key)} editing={editing} native={native}/>
   return <div className="type-overlay">
-    {handle('title', meta.songTitle, card.title)}
-    {handle('artist', meta.artistOrChannel, card.artist)}
-    {card.quotes.map((quote, i) => handle(i, quote.text, quote.style))}
+    {handle('title', meta.songTitle)}
+    {handle('artist', meta.artistOrChannel)}
+    {card.quotes.map((quote, i) => handle(i, quote.text))}
   </div>
 }

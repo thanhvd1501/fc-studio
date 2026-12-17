@@ -1,10 +1,35 @@
 # Part 09 — Text, Vietnamese shaping and karaoke
 
+## Chữ trên video / title cards
+
+Open **Đầu đề → Chữ trên video**. Type a song title and artist, then enter
+one or more quotes (up to six, with line breaks). **Điền chữ mẫu** is an
+optional starting point on a blank card. Choosing any of the ten layouts
+changes typography and placement but never the strings or karaoke cues.
+**Tâm sen**, **Ngà trăng**, and **Dư âm** place the song name in a ring.
+Choose **Bờ xa** or **Chạng vạng** to keep the centre clear for cover art.
+
+Focus a field or select its text in the preview. Drag inside the preview to
+move that field alone; use arrow keys for 0.1% steps or Shift+arrow for 1%.
+The position panel provides centre X/Y, width and height as percentages of
+the visible frame. Drag updates use the transient native preview channel;
+release creates one undo entry. **Hiện chữ** hides a card without deleting it.
+
+The optional `quickMetadata.titleCard` stores typed layout boxes and quote text.
+Song and artist reuse `songTitle` and `artistOrChannel` from Quick settings.
+A missing card means legacy title behaviour; a disabled card suppresses
+static text. Card text is independent from timed lyrics and visible from
+frame zero. The native text pass shapes cards and cues in the same atlas;
+only glyph origins change on a position-only edit. Font size is a maximum
+at a 1080-pixel short edge; long text wraps or shrinks to fit. Preview and
+export use the same coordinates and renderer. WebView handles are editor
+controls only, not part of the output.
+
 ## Native pipeline
 
 `text-karaoke` depends internally only on `project-schema`. It uses cosmic-text 0.12, glyphon 0.8, fontdb 0.16 and the existing wgpu 24 device. `FontSystem` loads installed Windows fonts and performs advanced shaping with fallback. UTF-8 cluster offsets are retained; combining marks are not independently re-shaped as individual characters. Text is shaped at physical output resolution and glyphon's atlas rasterizes coverage. A native coverage attachment feeds an instanced material pass into the linear RGBA16Float scene before bloom and ACES. No text pixels cross JSON IPC or return to the CPU during export.
 
-The render graph uses the same `TextPass` in `render` and `render_hdr`. `FramePlan.text_time_ms` retains f64 frame-derived time, with cue visibility `[start, end)`. Seeking has no accumulated animation state. The onset value comes from the existing deterministic audio frame table. Durations set In/Out envelopes; Loop uses `loopMs`, and beat-sync drives motion amplitude from onset. The existing title is rendered when the lyric document has no cues, with its saved title layout. Simultaneous subtitle cues stack upwards.
+The render graph uses the same `TextPass` in `render` and `render_hdr`. `FramePlan.text_time_ms` retains f64 frame-derived time, with cue visibility `[start, end)`. Seeking has no accumulated animation state. The onset value comes from the existing deterministic audio frame table. Durations set In/Out envelopes; Loop uses `loopMs`, and beat-sync drives motion amplitude from onset. In legacy projects the existing title is rendered when the lyric document has no cues, with its saved title layout. Simultaneous subtitle cues stack upwards.
 
 The frame planner selects active cues before shaping. Font size uses a 1080-pixel short edge as its reference. Swash rasterizes shaped glyphs including signed bearings. Glyphon packs isolated masks into a sheet with a transparent gutter. Each draw uses the original ink rectangle and a shared cluster pivot so accents follow the base during scale, slide and wave. The sheet and instance buffer are cached until the visible cues, text settings or output dimensions change.
 

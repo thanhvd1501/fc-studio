@@ -365,6 +365,70 @@ fn vietnamese_text_4k_preview_export_and_seek() -> TestResult {
         graph.render(&plan_frame(&project, 120, None)?, &inputs, &view, None)?;
         assert_ne!(pixels()?, first, "preset should alter material");
     }
+
+    // The static title must show at t=0, without borrowing the cue's fade,
+    // and coexist with Vietnamese karaoke in the same coverage atlas.
+    use project_schema::{TitleAlign, TitleCard, TitleQuote, TitleStyle};
+    let style = |y, w, h, size, weight, color: &str, font: &str| TitleStyle {
+        x: 50., y, width: w, height: h, font_size_px: size, weight,
+        font_family: font.into(), color: color.into(), align: TitleAlign::Center,
+    };
+    project.quick_metadata.song_title = "Biển đêm".into();
+    project.quick_metadata.artist_or_channel = "Khuê Anh".into();
+    project.quick_metadata.title_card = Some(TitleCard {
+        enabled: true,
+        template_id: "lotus".into(),
+        title: style(48.3, 21., 9., 61., 700, "#F1FCFF", "Segoe UI"),
+        artist: style(40.9, 18., 5., 33., 600, "#95EBF5", "Segoe UI"),
+        quotes: vec![TitleQuote {
+            text: "Để sóng hát thay lời".into(),
+            style: style(57.4, 20., 8., 32., 400, "#D9EDFF", "Georgia"),
+        }],
+    });
+    let plan = plan_frame(&project, 0, None)?;
+    assert_eq!(plan.title_blocks.len(), 3);
+    assert!(plan.title.is_empty());
+    let ink = |image: &[u8], x: u32, y: u32| {
+        let mut count = 0;
+        for row in height * (y - 3) / 100..height * (y + 3) / 100 {
+            for col in width * (x - 10) / 100..width * (x + 10) / 100 {
+                let offset = ((row * width + col) * 4) as usize;
+                count += usize::from(image[offset + 1].saturating_sub(empty[offset + 1]) > 70);
+            }
+        }
+        count
+    };
+    graph.render(&plan, &inputs, &view, None)?;
+    let card = pixels()?;
+    for y in [41, 48, 57] {
+        assert!(ink(&card, 50, y) > 300, "missing title block y={y}");
+    }
+    let mut moved = plan.clone();
+    moved.title_blocks[0].style.x = 80.;
+    graph.render(&moved, &inputs, &view, None)?;
+    let changed = pixels()?;
+    assert_eq!(ink(&changed, 50, 48), 0);
+    assert!(ink(&changed, 80, 48) > 300);
+    assert_eq!(ink(&changed, 50, 41), ink(&card, 50, 41));
+    drop(changed);
+    graph.render(&plan, &inputs, &view, None)?;
+    assert!(pixels()? == card, "dragging back should restore the same pixels");
+    let timed = plan_frame(&project, 120, None)?;
+    graph.render_hdr(&timed, &inputs)?;
+    graph.render(&timed, &inputs, &view, None)?;
+    let both = pixels()?;
+    assert!(ink(&both, 50, 48) > 300 && ink(&both, 50, 79) > 300);
+    drop(both);
+    if let Ok(path) = std::env::var("TITLE_CARD_CAPTURE") {
+        project.scene_fx = pulse_project(project_schema::Visualizer::FrostLotus).scene_fx;
+        project.mood_palette.background = "#101d28".into();
+        project.mood_palette.primary = "#a6dafa".into();
+        project.mood_palette.secondary = "#4f798a".into();
+        project.mood_palette.accent = "#e3f6af".into();
+        project.mood_palette.glow = "#80deff".into();
+        graph.render(&plan_frame(&project, 0, None)?, &inputs, &view, None)?;
+        image::save_buffer(path, &pixels()?, width, height, image::ColorType::Rgba8)?;
+    }
     Ok(())
 }
 

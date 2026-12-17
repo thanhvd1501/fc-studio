@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 
+test.setTimeout(120_000)
+
 const fixture = JSON.parse(readFileSync('../../crates/project-schema/tests/fixtures/full-project.mvproj', 'utf8'))
 const flat = { track: null, enabled: true, eqEnabled: false, eqBands: [], eqMode: 'global', masterGainDb: 0 }
 

@@ -1,7 +1,12 @@
-import type { QuickMetadata_Serialize, TitleAlign, TitleCard, TitleStyle } from './types/bindings'
+import type { QuickMetadata_Serialize, TitleAlign, TitleCard, TitleStyle as StoredStyle } from './types/bindings'
 
+// Specta allows null for non-finite floats, but Project::validate requires
+// finite coordinates/size. Narrow once at the boundary for layout arithmetic.
+export type TitleStyle = { [K in keyof StoredStyle]: NonNullable<StoredStyle[K]> }
 export type TitleLayer = 'title' | 'artist' | number
-export type TitleTemplate = Pick<TitleCard, 'title' | 'artist'> & {
+export type TitleTemplate = {
+  title: TitleStyle
+  artist: TitleStyle
   id: string
   name: string
   quote: TitleStyle
@@ -17,21 +22,21 @@ const silk = 'Georgia', display = 'Arial', mono = 'Consolas', sans = 'Segoe UI'
 export const titleTemplates: TitleTemplate[] = [
   {
     id: 'lotus', name: 'Tâm sen',
-    title: box(50, 48.3, 21, 9, 61, 700, '#F1FCFF'),
-    artist: box(50, 40.9, 18, 5, 33, 600, '#95EBF5'),
-    quote: box(50, 57.4, 20, 8, 32, 400, '#D9EDFF', silk),
+    title: box(50, 48.3, 17, 9, 61, 700, '#F1FCFF'),
+    artist: box(50, 40.9, 14.5, 5, 33, 600, '#95EBF5'),
+    quote: box(50, 57.4, 15, 8, 32, 400, '#D9EDFF', silk),
   },
   {
     id: 'ivory', name: 'Ngà trăng',
-    title: box(50, 45, 21, 11, 76, 400, '#FFF4DB', silk),
-    artist: box(50, 54, 18, 5.5, 36, 600, '#FFCD92'),
+    title: box(50, 45, 16, 11, 76, 400, '#FFF4DB', silk),
+    artist: box(50, 54, 16, 5.5, 36, 600, '#FFCD92'),
     quote: box(50, 88, 54, 10, 36, 400, '#FFEFDC', silk),
   },
   {
     id: 'afterglow', name: 'Dư âm',
-    title: box(50, 50.6, 22, 11, 76, 700, '#FFD4EF', display),
-    artist: box(50, 59.5, 17, 5.8, 35, 400, '#CBBEFF', mono),
-    quote: box(50, 41, 18, 7, 30, 400, '#FFE5F1'),
+    title: box(50, 50.6, 17, 11, 76, 700, '#FFD4EF', display),
+    artist: box(50, 59.5, 14, 5.8, 35, 400, '#CBBEFF', mono),
+    quote: box(50, 41, 14, 7, 30, 400, '#FFE5F1'),
   },
   {
     id: 'vinyl', name: 'Đĩa than',
@@ -73,12 +78,12 @@ export const titleTemplates: TitleTemplate[] = [
     id: 'frequency', name: 'Tần số',
     title: box(50, 13, 51, 13, 92, 700, '#D6F5FF', mono),
     artist: box(50, 24, 34, 7, 42, 600, '#77ECE5'),
-    quote: box(50, 51, 21, 19, 46, 400, '#E1FBFF', silk),
+    quote: box(50, 51, 15, 19, 46, 400, '#E1FBFF', silk),
   },
 ]
 
 export function selectedStyle(card: TitleCard, key: TitleLayer): TitleStyle {
-  return typeof key === 'number' ? card.quotes[key]?.style ?? card.title : card[key]
+  return (typeof key === 'number' ? card.quotes[key]?.style ?? card.title : card[key]) as TitleStyle
 }
 
 export function boxCenter(value: number, extent: number) {
@@ -87,7 +92,7 @@ export function boxCenter(value: number, extent: number) {
 
 // New quotes follow the first one without hiding a name or an earlier quote.
 export function nextQuoteStyle(card: TitleCard, base: TitleStyle): TitleStyle {
-  const occupied = [card.title, card.artist, ...card.quotes.map(q => q.style)]
+  const occupied = [card.title, card.artist, ...card.quotes.map(q => q.style)] as TitleStyle[]
   const candidate = { ...base }
   if (!card.quotes.length) return candidate
   for (const x of [base.x, 50, 25, 75]) {

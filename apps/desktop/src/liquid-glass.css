@@ -1,0 +1,296 @@
+/* Liquid Glass — studio chrome only. The WebView needs a clear cutout for DX12.
+   Paint ambient light in the two existing sidebar grid cells, never across the
+   window. Their controls share a single blurred surface per side. */
+.studio-shell {
+  --surface-panel: #101622;
+  --surface-raised: rgba(182, 207, 244, .07);
+  --editor-accent: #55e4e1;
+  --accent-strong: #9cf8f2;
+  --muted: #a8b7ce;
+  --editor-border: rgba(224, 240, 255, .13);
+  --line-bright: rgba(235, 246, 255, .23);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, .075);
+  --bevel: var(--rim), inset 0 -1px 0 rgba(0, 7, 24, .21);
+  --pane-radius: 14px;
+  --card-radius: 11px;
+  --control-radius: 8px;
+  --glint: linear-gradient(155deg, #ffffff11, #ffffff04 40%, transparent 44%, #ffffff02);
+  --selected: linear-gradient(135deg, #43e6f02b, #378bbb16);
+  color: #edf4ff;
+  font-variant-numeric: tabular-nums;
+  min-height: 640px;
+}
+
+.studio-shell::before,
+.studio-shell::after {
+  content: "";
+  grid-row: 2;
+  min-width: 0;
+  pointer-events: none;
+  border-radius: var(--pane-radius);
+  background-color: #080e1a;
+}
+.studio-shell::before {
+  grid-column: 1;
+  background-image:
+    radial-gradient(ellipse 115% 300px at 0 0, #087281, transparent 100%),
+    radial-gradient(ellipse 90% 260px at 112% 52%, #183d78, transparent 100%),
+    radial-gradient(ellipse 85% 270px at 0 110%, #3a316c, transparent 100%);
+}
+.studio-shell::after {
+  grid-column: 5;
+  background-image:
+    radial-gradient(ellipse 135% 380px at 105% 0, #513b93, transparent 95%),
+    radial-gradient(ellipse 90% 320px at 0 90%, #144864, transparent 100%);
+}
+.studio-shell :is(.left-panel, .right-panel, .center-stage, .timeline-panel) {
+  border-radius: var(--pane-radius);
+  border-color: var(--editor-border);
+  border-top-color: var(--line-bright);
+  box-shadow: var(--rim);
+}
+.studio-shell :is(.left-panel, .right-panel) {
+  background: var(--glint), #101826;
+}
+@supports (backdrop-filter: blur(1px)) {
+  @media (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
+    .studio-shell :is(.left-panel, .right-panel) {
+      background: var(--glint), rgba(12, 18, 32, .68);
+      backdrop-filter: blur(16px);
+    }
+  }
+}
+
+/* Chamfered rims and translucent controls avoid individual backdrop layers in
+   long preset/transition grids. Keep splitter hit targets completely flat. */
+.studio-shell :is(button:not(.resize-handle), select),
+.studio-shell :is(.audio-search, textarea, input:not([type=range]):not([type=checkbox]):not([type=file])) {
+  border-color: var(--line);
+  border-radius: var(--control-radius);
+  background: var(--glint), var(--surface-raised);
+  color: #e0eaf8;
+  box-shadow: var(--bevel);
+  font-variant-numeric: tabular-nums;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.studio-shell :is(.audio-search, textarea, input:not([type=range]):not([type=checkbox]):not([type=file])) {
+  box-shadow: inset 0 1px 3px #0003, 0 1px 0 #ffffff0a;
+  background: #02081966;
+}
+.studio-shell .audio-search input[placeholder]:not([type=file]) { box-shadow: none; }
+.studio-shell :is(input, textarea)::placeholder { color: #a4b3c9; }
+.studio-shell option { color: #edf4ff; background: #121d2c; }
+.studio-shell input[type=range] { cursor: pointer; }
+.studio-shell :is(button:not(.resize-handle), select):hover:not(:disabled) {
+  border-color: #c5ebff5c;
+  color: #fff;
+  background: var(--glint), #a5d7ff24;
+  box-shadow: var(--rim), inset 0 0 10px #93daf909;
+}
+.studio-shell :is(button:not(.resize-handle), select):active:not(:disabled) {
+  background-color: #7ce6ff1f;
+  border-color: #83f3ea7d;
+  box-shadow: inset 0 1px 4px #06101b52;
+}
+.studio-shell :is(button, select, input, textarea, summary):focus-visible,
+.studio-shell .audio-search:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.studio-shell .audio-search input:focus-visible { outline: none; }
+.studio-shell :is(button, select):disabled { opacity: .5; }
+.studio-shell button[aria-pressed="true"]:not(.resize-handle),
+.studio-shell .aspect-menu button.selected {
+  border-color: #72efe07d;
+  background: var(--selected), #0e2837bf;
+  box-shadow: inset 0 1px 0 #b7fdff2b, inset 0 -2px 9px #63ecff08;
+  color: var(--accent-strong);
+}
+.studio-shell button[aria-pressed="true"]:hover:not(:disabled) { background-color: #0c4953; }
+.studio-shell .audio-library > button[aria-pressed="true"] {
+  color: #ffbdc0;
+  border-color: #fe95968f;
+  background: var(--glint), #663041ab;
+}
+.studio-shell summary { color: #c8d9ed; }
+.studio-shell summary:hover { color: var(--accent-strong); }
+.studio-shell :is(.scene-image-fields, .text-studio fieldset, .eq-band, .deep-inspector section, .selection-badge) {
+  border-radius: var(--card-radius);
+  background: var(--glint), #0510245c;
+  box-shadow: var(--rim);
+}
+.studio-shell :is(.workspace-controls label, .deep-inspector, .quick-settings summary) { color: #c6d3e7; }
+.studio-shell :is(.workspace-controls h4, .deep-inspector h4) {
+  color: #e0ebfb;
+  font-size: 12px;
+  font-weight: 600;
+}
+.studio-shell .eq-figure {
+  background: linear-gradient(170deg, #112438, #080e1a 70%);
+  box-shadow: inset 0 2px 8px #0003;
+}
+.eq-figure .eq-grid-line { stroke: #304159; }
+.eq-figure text { fill: #bfd0e5; }
+
+/* Workspaces and actions */
+.studio-shell .topbar {
+  background:
+    radial-gradient(ellipse 65% 160px at 0 -90%, #1a4657, transparent),
+    radial-gradient(ellipse 50% 160px at 96% -130%, #493b78, transparent),
+    linear-gradient(#161e2e, #0f1522);
+  box-shadow: inset 0 1px 0 #ffffff14;
+  border-bottom-color: #030813;
+}
+.studio-shell .brand-group button:not([aria-pressed="true"]):not(:hover) {
+  border-color: transparent;
+  color: #beccde;
+  background: transparent;
+  box-shadow: none;
+}
+.studio-shell .brand-group button[aria-pressed="true"] {
+  color: #efffff;
+  border-color: #58dfdc55;
+  background: var(--selected), #10293f;
+  box-shadow: inset 0 -2px 0 var(--accent), var(--rim);
+}
+.studio-shell .master-preset select { color: #f1f6fe; font-weight: 500; }
+.studio-shell :is(.top-actions .export-button, .export-actions button:last-child) {
+  background: linear-gradient(150deg, #ffffff69, transparent 44%), linear-gradient(120deg, #61f2da, #43d9ed);
+  color: #032230;
+  font-weight: 700;
+  border-color: #b4fff5b8;
+  box-shadow: inset 0 1px 0 #ffffff75, 0 3px 14px #12e7da24;
+}
+.studio-shell :is(.top-actions .export-button, .export-actions button:last-child):hover:not(:disabled) {
+  background: linear-gradient(120deg, #9affec, #6be4ff);
+  color: #011827;
+  box-shadow: inset 0 1px 0 #fff9, 0 3px 18px #12e7da47;
+}
+.studio-shell :is(.audio-library h2 svg, .audio-dropzone svg) {
+  color: var(--accent);
+}
+.studio-shell .audio-library > button[type=button] {
+  background: linear-gradient(130deg, #36ebd626, #549cff17), #14293666;
+  border-color: #6ce5de59;
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.studio-shell .audio-library > button[type=button]:hover:not(:disabled) { background-color: #19515e; }
+.studio-shell .audio-dropzone {
+  border-radius: var(--card-radius);
+  border-color: #87d9ec55;
+  background:
+    radial-gradient(ellipse 55% 75% at 50% 30%, #32ecd415, transparent),
+    linear-gradient(130deg, #308eab10, #7e7bff0d), #030e1d42;
+}
+.audio-dropzone :is(span, small), .studio-shell .deep-inspector small { color: #b4c1d6; }
+.studio-shell .panel-heading { background: linear-gradient(#ffffff06, transparent); }
+.studio-shell .panel-heading-icon { color: #cdbfff; }
+.studio-shell .deep-inspector nav {
+  background: linear-gradient(120deg, #151f31, #22233e);
+  box-shadow: 0 0 0 4px #182032;
+  border-radius: var(--card-radius);
+}
+.studio-shell .deep-inspector .pack-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  text-align: left;
+  border-radius: var(--card-radius);
+}
+.pack-card > span { min-width: 0; font-weight: 500; }
+.pack-card > span small { margin: 2px 0 0; font-size: 11px; font-weight: 400; }
+.pack-card svg {
+  color: #7df3ef;
+  box-sizing: content-box;
+  padding: 7px;
+  border-radius: var(--control-radius);
+  box-shadow: var(--rim);
+  background: var(--glint), #46ffe50e;
+}
+.pack-card :is([data-icon=spark], [data-icon=disc]) { color: #fbd297; background-color: #ffc87114; }
+.pack-card :is([data-icon=film], [data-icon=scope]) { color: #b7b1ff; background-color: #9380ff17; }
+.pack-card [data-icon=beams] { color: #ffb9ef; background-color: #fd80d512; }
+
+/* The composition, timecode and timeline canvases are never filtered. */
+.studio-shell .stage-toolbar,
+.studio-shell .transport-bar,
+.studio-shell .timeline-heading {
+  background: linear-gradient(115deg, #1a2a3a88, transparent 60%, #40345940),
+    linear-gradient(#1a2232, #131b28);
+  box-shadow: var(--rim);
+}
+.studio-shell .stage-title { color: #becfe5; }
+.studio-shell .stage-light {
+  background: var(--accent);
+  box-shadow: 0 0 8px #50e7e680;
+}
+.studio-shell .stage-title b { color: var(--accent-strong); border-color: #62dddc40; }
+.studio-shell.design-preview .viewport-frame {
+  background: radial-gradient(ellipse at 16% 0, #142d38, transparent 65%),
+    linear-gradient(145deg, #0a101a 38%, #191b31);
+}
+.studio-shell.native-preview .viewport-frame::after { display: none; }
+.studio-shell .viewport-hud {
+  font-size: 9px;
+  color: #b9cce0;
+  text-shadow: 0 1px 3px #020713, 0 0 5px #020713;
+}
+.studio-shell .preview-transport button:not(:hover) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.studio-shell .transport-controls button:nth-child(2) {
+  background: var(--selected), #113442;
+  border-color: #77e5ea59;
+  color: var(--accent-strong);
+  border-radius: 50%;
+}
+.studio-shell .timeline-panel {
+  border-radius: var(--pane-radius) var(--pane-radius) 0 0;
+  background: #11141a;
+}
+.studio-shell .layer-list {
+  background: linear-gradient(115deg, #172232, #121723);
+}
+.layer-list > div { background-color: #ffffff04; }
+.layer-list > div:hover { background-color: #8bc7f414; }
+.studio-shell .statusbar {
+  background: #0b101b;
+  color: #aabbcf;
+  font-size: 10px;
+}
+.studio-shell :is(.status-separator, .section-title) { color: #93a7bf; }
+.studio-shell .resize-handle:hover:not(:disabled) { background-color: var(--accent); }
+
+/* Floating layers: no full-window backdrop blur when playing a video. */
+.studio-shell :is(.floating-menu, .export-dialog, .airspace-card, .preview-notice, button.reopen-overlay) {
+  color: #e0ecff;
+  border: 1px solid var(--line-bright);
+  border-radius: var(--card-radius);
+  background: var(--glint), #101b2af7;
+  box-shadow: var(--rim), 0 9px 26px #01051166;
+  backdrop-filter: none;
+}
+.studio-shell .viewport-zone .reopen-overlay:hover:not(:disabled) { background-color: #203448; }
+.studio-shell .airspace-card :is(p, .airspace-bottom, .airspace-tag) { color: #b8cce2; }
+.studio-shell .export-dialog {
+  background: radial-gradient(ellipse 100% 60% at 0 0, #16839d27, transparent), #121928fa;
+  border-radius: 16px;
+  box-shadow: var(--rim), 0 24px 72px #020816a6;
+}
+.studio-shell .export-dialog::backdrop { background: #020615a8; }
+.export-dialog h2 { color: #f1f7ff; font-weight: 600; }
+.export-dialog legend { color: var(--accent-strong); }
+.export-dialog :is(fieldset, li) { border-color: var(--line); }
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-shell :is(button:not(.resize-handle), select, textarea, input, .audio-search) { transition: none; }
+}
+@media (forced-colors: active) {
+  .studio-shell :is(button, textarea, input, select):focus-visible { outline-color: Highlight; }
+  .studio-shell button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -3px; }
+  .studio-shell :is(button, select):disabled { opacity: 1; }
+}

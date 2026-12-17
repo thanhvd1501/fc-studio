@@ -258,6 +258,8 @@ export function TextStudio() {
   return <section className="text-studio">
     <TitleCards/>
     <strong className="type-divider">{project.quickMetadata.titleCard ? 'Lời bài hát & karaoke' : 'Đầu đề cổ điển & karaoke'}</strong>
+    {!project.quickMetadata.titleCard && <label>Đầu đề cổ điển<input value={project.quickMetadata.songTitle}
+      onChange={event => edit(draft => { draft.quickMetadata.songTitle = event.target.value })} /></label>}
     {!project.quickMetadata.titleCard && <SelectField label="Bố cục" value={project.quickMetadata.titleLayout}
       onChange={value => edit(draft => { draft.quickMetadata.titleLayout = value as TitleLayout })}>
       {Object.entries(layouts).map(([value, name]) => <option key={value} value={value}>{name}</option>)}

@@ -73,7 +73,7 @@ export function CenterImageSize() {
 export function sceneImageLabel(source: string) {
   return gallery.find(image=>image.id===source)?.name ?? source.split(/[\\/]/).at(-1) ?? source
 }
-function previewUrl(source: string|null|undefined) {
+export function previewUrl(source: string|null|undefined) {
   if (!source) return undefined
   return gallery.find(image=>image.id===source)?.thumbnail
     ?? (/^https?:\/\//i.test(source) && /\.(png|webp|jpe?g)(?:[?#].*)?$/i.test(source) ? source : undefined)

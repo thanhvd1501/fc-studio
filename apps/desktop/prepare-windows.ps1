@@ -1,4 +1,8 @@
 $ErrorActionPreference = 'Stop'
+
+# pnpm can pass PowerShell 7's module paths to powershell.exe (Windows PowerShell).
+# Use the executing shell's built-in modules, not paths inherited via Node/cmd.
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
 $stage = Join-Path $PSScriptRoot 'src-tauri/binaries'
 $cache = Join-Path $PSScriptRoot '../../.tools'
 New-Item -ItemType Directory -Force -Path $stage,$cache | Out-Null
