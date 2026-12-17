@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { Channel, isTauri } from '@tauri-apps/api/core'
 import { commands, type Project_Serialize, type Layer_Serialize } from '../types/bindings'
 import { useWorkspaceStore } from './workspace'
-export const realtime = { position: 0, left: 0, right: 0, fps: 0, zoom: 1, pan: 0, playing: false }
+export const realtime = { position: 0, left: 0, right: 0, fps: 0, zoom: 1, pan: 0 }
 const report = (e: unknown) => useWorkspaceStore.getState().setRenderError(String(e))
 export const waveform = { peaks: [] as [number | null, number | null][], duration: 0 }
 let pending = Promise.resolve()
@@ -55,6 +55,7 @@ function journal(action: 'edit' | 'undo' | 'redo', project: Project_Serialize | 
     })
 }
 export const useEditor = create<{
+  playing: boolean
   canUndo: boolean
   canRedo: boolean
   project: Project_Serialize | null
@@ -65,6 +66,7 @@ export const useEditor = create<{
   redo: () => void
   commit: (project: Project_Serialize) => void
 }>((set, get) => ({
+  playing: false,
   canUndo: false,
   canRedo: false,
   project: null,
@@ -104,13 +106,24 @@ export const useEditor = create<{
     publish(p)
   },
 }))
+// Keep the render loop off React's update path. Only transport state edges
+// change the controls; meter and playhead values stay on the mutable clock.
+function setPlaying(playing: boolean) {
+  if (useEditor.getState().playing !== playing) useEditor.setState({ playing })
+}
+let pendingTransports = 0
 export async function connectEditor() {
   if (!isTauri()) return
   const channel = new Channel<unknown>()
   channel.onmessage = (packet) => {
-    if (!(packet instanceof ArrayBuffer) || packet.byteLength !== 16) return
+    if (!(packet instanceof ArrayBuffer) || (packet.byteLength !== 16 && packet.byteLength !== 17)) return
     const v = new DataView(packet)
-    realtime.position = v.getUint32(0, true)
+    // Don't overwrite a new seek/replay with an earlier frame still in transit.
+    if (!pendingTransports) {
+      realtime.position = v.getUint32(0, true)
+      if (packet.byteLength === 17) setPlaying(v.getUint8(16) !== 0)
+      else if (waveform.duration && realtime.position >= waveform.duration) setPlaying(false)
+    }
     realtime.left = v.getFloat32(4, true)
     realtime.right = v.getFloat32(8, true)
     realtime.fps = v.getFloat32(12, true)
@@ -125,16 +138,24 @@ export async function connectEditor() {
     report(e)
   }
 }
-export function transport(position: number, playing = realtime.playing) {
+export function transport(position: number, playing = useEditor.getState().playing) {
   realtime.position = Math.max(0, Math.round(position))
-  realtime.playing = playing
-  if (isTauri())
-    void commands
-      .editorTransport(realtime.position, playing)
-      .then((r) => {
-        if (r.status === 'error') report(r.error.message)
-      })
-      .catch(report)
+  setPlaying(playing)
+  if (!isTauri()) return
+  pendingTransports++
+  void commands
+    .editorTransport(realtime.position, playing)
+    .then((r) => {
+      if (r.status === 'error') report(r.error.message)
+    })
+    .catch(report)
+    .finally(() => { pendingTransports-- })
+}
+export function togglePlayback() {
+  const { playing, project } = useEditor.getState()
+  const duration = waveform.duration || project?.compositions.find(c => c.id === project.mainCompositionId)?.durationMs
+  const atEnd = duration && realtime.position >= duration
+  transport(!playing && atEnd ? 0 : realtime.position, !playing)
 }
 export function addLayer() {
   useEditor.getState().edit((p) => {

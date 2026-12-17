@@ -154,13 +154,19 @@ impl Drop for RenderQueue {
 }
 #[tauri::command]
 #[specta::specta]
-pub fn enqueue_export(
+pub async fn enqueue_export(
     project: Project,
     config: ExportConfig,
     events: Channel<ExportPacket>,
     queue: State<'_, RenderQueue>,
 ) -> Result<u32, AppError> {
     project.validate()?;
+    let dest = video_exporter::prepare_destination(
+        Path::new(config.output_path.as_deref().unwrap_or_default()),
+        &project.name,
+    )?;
+    let mut config = config;
+    config.output_path = Some(dest.to_string_lossy().into_owned());
     let id = queue.next.fetch_add(1, Ordering::Relaxed);
     let cancel = Arc::new(AtomicBool::new(false));
     let (lock, wake) = &*queue.jobs;
@@ -170,13 +176,22 @@ pub fn enqueue_export(
     if jobs.closed || jobs.pending.len() >= 32 {
         return Err(AppError::new("queue", "export queue is full or closed"));
     }
-    jobs.pending.push_back(Job {
+    let job = Job {
         id,
         project,
         config,
         cancel,
         events,
-    });
+    };
+    // The same ordered channel carries the resolved path before any progress.
+    event(
+        &job,
+        0,
+        0.0,
+        0.0,
+        job.config.output_path.as_deref().unwrap_or_default(),
+    );
+    jobs.pending.push_back(job);
     wake.notify_one();
     Ok(id)
 }

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
 const fixture = JSON.parse(fs.readFileSync('../../crates/project-schema/tests/fixtures/full-project.mvproj','utf8'))
 test('40 clips: zoom, scrubbing and Canvas do not mutate DOM each frame', async ({page}) => {
- await page.goto('http://127.0.0.1:1420')
+ await page.goto('/')
  await page.evaluate(async p => {
    const {useEditor, waveform} = await import('/src/stores/editor.ts')
    const c=p.compositions.find(c=>c.id===p.mainCompositionId)

@@ -20,6 +20,7 @@
         "minHeight": 640,
         "center": true,
         "resizable": true,
+        "theme": "Dark",
         "transparent": true,
         "backgroundColor": [
           0,

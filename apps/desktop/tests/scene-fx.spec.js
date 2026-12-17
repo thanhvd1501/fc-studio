@@ -1,6 +1,9 @@
 import {test, expect} from '@playwright/test'
 import fs from 'node:fs'
 
+const masters=JSON.parse(fs.readFileSync('../../assets/presets/masters.json','utf8'))
+const moods=JSON.parse(fs.readFileSync('../../assets/presets/moods.json','utf8'))
+
 test.beforeEach(async({page})=>{
   const fixture=JSON.parse(fs.readFileSync('../../crates/project-schema/tests/fixtures/full-project.mvproj','utf8'))
   await page.goto('/')
@@ -13,9 +16,9 @@ test.beforeEach(async({page})=>{
 })
 
 test('master and mood controls commit within one frame and FX survives undo',async({page})=>{
-  const timings=await page.evaluate(async catalog=>{
+  const timings=await page.evaluate(async ({masters,moods})=>{
     const {useEditor}=await import('/src/stores/editor.ts')
-    const masters=catalog
+    const palettes=new Map(moods.map(m=>[m.name,m]))
     const click = async label => {
       const button=[...document.querySelectorAll('.scene-grid button')].find(b=>b.textContent===label)
       if(!button)throw Error('Missing '+label)
@@ -26,14 +29,19 @@ test('master and mood controls commit within one frame and FX survives undo',asy
     }
     const samples=[]
     for(const master of masters) {
+      samples.push(await click(master.name))
+      if(useEditor.getState().project.moodPalette.name!==master.moods[0])throw Error('Wrong default: '+master.name)
       for(const mood of master.moods) {
-        samples.push(await click(master.name), await click(mood))
+        samples.push(await click(mood))
         const p=useEditor.getState().project
-        if(Object.entries(master.scene).some(([key,value])=>JSON.stringify(p.sceneFx[key])!==JSON.stringify(value))||p.moodPalette.name!==mood)throw Error('Scene or mood selection lost: '+master.name+' / '+mood)
+        const palette=palettes.get(mood)
+        if(!palette || Object.entries(palette).some(([key,value])=>p.moodPalette[key]!==value))throw Error('Wrong palette: '+master.name+' / '+mood)
+        if(Object.entries(master.scene).some(([key,value])=>JSON.stringify(p.sceneFx[key])!==JSON.stringify(value)))throw Error('Scene selection lost: '+master.name+' / '+mood)
       }
     }
     return samples
-  }, JSON.parse(fs.readFileSync('../../assets/presets/masters.json','utf8')))
+  }, {masters,moods})
+  expect(timings).toHaveLength(masters.length*(1+moods.length))
   const worst=Math.max(...timings)
   console.log('Master/mood editor commit max (ms)',worst)
   expect(worst).toBeLessThan(16)
@@ -51,6 +59,32 @@ test('master and mood controls commit within one frame and FX survives undo',asy
   await expect(page.getByText('prism · 0–750 ms')).toBeVisible()
   await page.getByRole('button',{name:'Undo',exact:true}).click()
   await expect(page.getByText('prism · 0–750 ms')).toHaveCount(0)
+})
+
+test('mood swatches fit the narrow panel and undo restores the previous palette',async({page})=>{
+  const gallery=page.getByRole('group',{name:'Màu sắc & tâm trạng khung cảnh'})
+  await expect(gallery.getByRole('button')).toHaveCount(19)
+  const handle=await page.getByRole('button',{name:'Resize project panel'}).boundingBox()
+  await page.mouse.move(handle.x+2,handle.y+8)
+  await page.mouse.down()
+  await page.mouse.move(210,handle.y+8)
+  await page.mouse.up()
+  const layout=await gallery.evaluate(el=>({
+    columns:getComputedStyle(el).gridTemplateColumns.split(' ').length,
+    clipped:[...el.querySelectorAll('button')].filter(b=>b.scrollWidth>b.clientWidth||b.scrollHeight>b.clientHeight).map(b=>b.textContent),
+    overflow:el.scrollWidth>el.clientWidth,
+  }))
+  expect(layout).toEqual({columns:2,clipped:[],overflow:false})
+  const read=()=>page.evaluate(async()=>(await import('/src/stores/editor.ts')).useEditor.getState().project)
+  await page.getByLabel('Master Preset').selectOption({label:'Crystal Forest'})
+  const before=await read()
+  const target=gallery.getByRole('button',{name:'Silver Mist'})
+  await target.click()
+  await expect(target).toHaveAttribute('aria-pressed','true')
+  expect(await read()).toEqual({...before,moodPalette:moods.find(m=>m.name==='Silver Mist')})
+  await page.getByRole('button',{name:'Undo',exact:true}).click()
+  await expect(target).toHaveAttribute('aria-pressed','false')
+  expect(await read()).toEqual(before)
 })
 
 test('stage lights are independent of mood, background and the selected visualizer',async({page})=>{
@@ -71,4 +105,24 @@ test('stage lights are independent of mood, background and the selected visualiz
   expect(after.quickMetadata).toEqual(before.quickMetadata)
   await page.getByRole('button',{name:'Undo',exact:true}).click()
   await expect(lights).not.toBeChecked()
+})
+
+test('atmosphere picker keeps master, lights and palette intact and supports undo', async ({page})=>{
+  await page.getByLabel('Master Preset').selectOption({label:'Neon Crown'})
+  const picker = page.locator('.workspace-controls').getByRole('combobox',{name:'Khí quyển'})
+  const read = ()=>page.evaluate(async()=>(await import('/src/stores/editor.ts')).useEditor.getState().project)
+  const original = await read()
+  const ids = ['horizon','aurora','smoke','gold','prism','dream','silkCurtain','sunShafts',
+    'lunarHalo','lensBokeh','nebula','waterCaustics','velvetDunes','anamorphicFlare','']
+  for (const id of ids) {
+    await picker.selectOption(id)
+    await expect(picker).toHaveValue(id)
+    expect(await read()).toEqual({...original,sceneFx:{...original.sceneFx,atmosphere:id||null}})
+  }
+  await page.getByRole('button',{name:'Undo',exact:true}).click()
+  await expect(picker).toHaveValue('anamorphicFlare')
+  await page.getByRole('button',{name:'Nhanh',exact:true}).click()
+  await expect(picker).toHaveValue('anamorphicFlare')
+  await picker.selectOption({label:'Tinh vân'})
+  expect((await read()).sceneFx.atmosphere).toBe('nebula')
 })

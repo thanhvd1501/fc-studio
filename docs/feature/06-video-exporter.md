@@ -2,7 +2,9 @@
 
 ## Exporting a project
 
-In the desktop **Export** dialog, load a saved `.mvproj`, choose the resolution, aspect ratio, frame rate and audio format, enter a new MP4 path, and choose **Add to queue**. Change the settings and destination to enqueue another version of the loaded project. Paths in the project resolve against its directory. Media source IDs for images and videos must resolve to local files or HTTP(S) URLs. The destination directory must exist.
+In the desktop **Export** dialog, use the current project or load a saved `.mvproj`. Set resolution, aspect ratio, frame rate and audio format. Select **Chọn nơi lưu…** to choose a new MP4 file in the Windows Save As dialog, or enter an absolute path to an existing folder or a new MP4 file, then choose **Add to queue**. Entering a folder names the MP4 after the project, adding a numeric suffix if that name is already used. The queue displays the full selected filename before rendering. Paths in loaded projects resolve against their project directory. Media source IDs for images and videos must resolve to local files or HTTP(S) URLs.
+
+The queue checks the output directory by creating and removing a unique temporary MP4 before accepting a job. If a folder is protected, choose a user-writable location such as Videos. The dialog suggests the filename without retaining the protected directory; cancelling leaves the path unchanged. FC Studio never elevates privileges, silently redirects a job or replaces an existing output.
 
 | Resolution | Landscape | Portrait | Square |
 | --- | --- | --- | --- |
@@ -33,11 +35,11 @@ Each job has a Tauri Channel carrying an ArrayBuffer. Offsets 1, 5 and 9 use lit
 
 | Offset | Type | Meaning |
 | --- | --- | --- |
-| 0 | u8 | 1 running, 2 completed, 3 cancelled, 4 failed |
+| 0 | u8 | 0 queued, 1 running, 2 completed, 3 cancelled, 4 failed |
 | 1 | u32 | Job ID |
 | 5 | f32 | Submitted frames as a percentage of total |
 | 9 | f32 | Submitted frames per elapsed second |
-| 13 onward | UTF-8 | Terminal diagnostic, when present |
+| 13 onward | UTF-8 | Resolved output path for queued packets, or a terminal diagnostic when present |
 
 Progress updates run at up to 8 Hz. Completion follows mux finalization and publication. Closing the dialog leaves queued jobs running.
 

@@ -47,6 +47,26 @@ impl IpcResponse for EditorPacket {
     }
 }
 impl Session {
+    fn transport(&mut self, position: u32, playing: bool) {
+        let duration = self
+            .project
+            .compositions
+            .iter()
+            .find(|c| c.id == self.project.main_composition_id)
+            .map_or(0, |c| c.duration_ms);
+        if let Some(audio) = &self.audio {
+            audio.seek_ms(position.min(duration) as u64);
+            if playing {
+                audio.play();
+            } else {
+                audio.pause();
+            }
+        }
+        self.position = position.min(duration);
+        self.playing = playing;
+        self.tick = Instant::now();
+    }
+
     pub fn preview_plan(&self) -> Result<render_engine::graph::FramePlan, AppError> {
         let project = &self.project;
         let fps = project
@@ -94,7 +114,7 @@ impl Session {
         }
         self.sent = now;
         if let Some(channel) = &self.channel {
-            let mut packet = Vec::with_capacity(16);
+            let mut packet = Vec::with_capacity(17);
             packet.extend(self.position.to_le_bytes());
             let start = self.position as usize * 48 * 2;
             let end = (start + 1600).min(self.samples.len());
@@ -108,6 +128,8 @@ impl Session {
             packet.extend(vu[0].to_le_bytes());
             packet.extend(vu[1].to_le_bytes());
             packet.extend(fps.to_le_bytes());
+            // The PCM clock can stop before the composition when a track ends.
+            packet.push(u8::from(self.playing));
             if channel.send(EditorPacket(packet)).is_err() {
                 self.channel = None;
             }
@@ -173,23 +195,7 @@ pub fn editor_transport(
         .0
         .lock()
         .map_err(|_| AppError::new("editor", "Editor unavailable"))?;
-    let duration = s
-        .project
-        .compositions
-        .iter()
-        .find(|c| c.id == s.project.main_composition_id)
-        .map_or(0, |c| c.duration_ms);
-    if let Some(audio) = &s.audio {
-        audio.seek_ms(position.min(duration) as u64);
-        if playing {
-            audio.play();
-        } else {
-            audio.pause();
-        }
-    }
-    s.position = position.min(duration);
-    s.playing = playing;
-    s.tick = Instant::now();
+    s.transport(position, playing);
     Ok(())
 }
 
@@ -346,6 +352,27 @@ mod tests {
         p.validate().unwrap();
         assert!(render_engine::graph::plan_frame(&p, 60, None).is_ok());
     }
+    #[test]
+    fn replay_seeks_and_starts_once_after_audio_ends_before_composition() {
+        let state = EditorState::default();
+        let mut s = state.0.lock().unwrap();
+        s.project.compositions[0].duration_ms = 10_000;
+        let clock = std::sync::Arc::new(audio_engine::MasterClock::new(1_000));
+        s.audio = Some(clock.clone());
+        s.transport(0, true);
+        for _ in 0..2 {
+            clock.seek_frame(clock.duration_frames());
+            s.frame(60.0);
+            s.frame(60.0);
+            assert_eq!(s.position, 1_000);
+            assert!(!s.playing && !clock.is_playing());
+            s.transport(0, true);
+            s.frame(60.0);
+            assert_eq!(s.position, 0);
+            assert!(s.playing && clock.is_playing());
+        }
+    }
+
     #[test]
     fn transport_stops_at_end() {
         let state = EditorState::default();

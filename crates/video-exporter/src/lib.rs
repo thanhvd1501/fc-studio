@@ -3,7 +3,7 @@ pub use render_engine::{graph::plan_frame, FrameInputs, RenderGraph};
 mod encoder;
 mod gpu;
 mod media;
-pub use encoder::Encoders;
+pub use encoder::{preflight_output, prepare_destination, Encoders};
 use project_schema::*;
 use std::{
     path::Path,
@@ -50,7 +50,6 @@ pub fn export(
     if !(1..=240).contains(&config.fps) || config.bitrate_kbps == 0 {
         return Err(error("invalid export fps (1–240) or bitrate"));
     }
-    let codec = encoders.select(&config)?;
     let dest = config
         .output_path
         .clone()
@@ -58,6 +57,7 @@ pub fn export(
         .ok_or_else(|| error("missing output path"))?;
     let dest = Path::new(&dest);
     let output = encoder::temporary_output(dest)?;
+    let codec = encoders.select(&config)?;
     let size = dimensions(&config);
     let main = project
         .compositions
@@ -112,5 +112,7 @@ pub fn export(
         },
     )?;
     check_cancel(cancel)?;
-    output.persist_noclobber(dest).map_err(error)
+    output
+        .persist_noclobber(dest)
+        .map_err(|err| encoder::destination_error(err.error))
 }

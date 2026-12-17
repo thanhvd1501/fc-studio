@@ -107,6 +107,7 @@ pub(crate) fn parts(program: ShaderProgram) -> &'static [(&'static str, &'static
             shader_part!("rhythm_collection.wgsl"),
             shader_part!("illustrated_stages.wgsl"),
             shader_part!("atmosphere.wgsl"),
+            shader_part!("modern_atmospheres.wgsl"),
         ],
         ShaderProgram::Director => &[
             shader_part!("transition_split.wgsl"),

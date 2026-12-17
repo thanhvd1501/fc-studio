@@ -88,6 +88,15 @@ pub enum Atmosphere {
     Gold,
     Prism,
     Dream,
+    // Append only: the scene shader takes the variant index + 1 (0 is off).
+    SilkCurtain,
+    SunShafts,
+    LunarHalo,
+    LensBokeh,
+    Nebula,
+    WaterCaustics,
+    VelvetDunes,
+    AnamorphicFlare,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

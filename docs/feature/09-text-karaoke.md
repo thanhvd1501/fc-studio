@@ -10,7 +10,9 @@ The frame planner selects active cues before shaping. Font size uses a 1080-pixe
 
 ## Fonts
 
-`text_fonts` enumerates unique family names. Classification uses the monospaced flag, OpenType OS/2 family class and PANOSE, then family-name hints. The picker merges installed fonts with the saved font files. The UI supports all six filters, including Tất cả. `text_import_font` validates a local `.ttf`/`.otf` before recording its path in the project. Each native renderer loads saved font paths, including headless export. Relative paths loaded from a project file resolve against the project directory. Missing or invalid fonts return `AppError`. Font files remain external project assets and must accompany a moved project.
+`text_fonts` enumerates unique family names. Classification uses the monospaced flag, OpenType OS/2 family class and PANOSE, then family-name hints. The picker merges installed fonts with the saved font files. The UI supports all six filters, including Tất cả. In **Đầu đề → Phông chữ**, choose a family or browse, drop or paste a local `.ttf`/`.otf` file. `text_import_font` rejects invalid files before changing the project. Font files remain external project assets and must accompany a moved project. Relative paths loaded from a project file resolve against the project directory.
+
+Preview and export both use the closest available weight, stretch and style **in the selected family** before shaping. This prevents a requested weight of 600 from silently selecting another family when only regular or bold is installed. Missing previously imported files no longer block the system catalog or renderer. The picker indicates when the selected family is missing and shows the fallback (Segoe UI, Arial or DejaVu Sans if available) without changing the saved selection. To inspect the actual text, seek to a visible cue or past its entrance fade.
 
 ## Saved contract and editing
 

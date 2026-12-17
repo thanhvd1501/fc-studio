@@ -47,11 +47,12 @@ The overlay test card and the aspect menu are siblings of `viewport-frame`, not 
 
 ## Tauri command surface
 
-The viewport uses one discrete control-plane command, generated into src/types/bindings.ts:
+The viewport uses two discrete control-plane commands, generated into src/types/bindings.ts:
 
 - set_viewport_rect(rect: ViewportRect): validate and publish the latest logical viewport to the renderer. It resolves on success and returns a command error if validation or shared state access fails.
+- watch_preview(events: Channel<PreviewState>): subscribe to the latest native preview state. This immediately replays the current state, including any startup error that happened before the WebView mounted.
 
-Renderer setup is handled during native window setup; surface resize and recoverable Lost/Outdated frames are handled on the render thread. A terminal renderer error is emitted as viewport-renderer-error. A scale-factor change is emitted as viewport-scale-changed. There are no other frontend commands in this part. Per-frame data is not sent over JSON IPC; the render graph consumes a native frame index and time uniform.
+WebView2 uses the opaque design backdrop (and any available still image) while DX12 is loading. Only a presented nonempty scene changes the state to `ready` and uncovers the native surface, without a blocking GPU fence wait. A lost or outdated surface returns to `loading` until the next presentation. If startup runs long, a status hint keeps the fallback visible without preventing recovery. A terminal error switches to `failed`, restoring the opaque fallback and showing the cause. Nonfatal shader and media warnings use `viewport-renderer-error` without covering valid frames. A scale-factor change is emitted as `viewport-scale-changed`. These are discrete changes, not per-frame JSON IPC.
 
 The Rust binding registry uses `specta 2.0.0-rc.28`, `tauri-specta 2.0.0-rc.29` and `specta-typescript 0.0.15`. Regenerate with `cargo run -p desktop --bin export-bindings`; the generated `setViewportRect` wrapper invokes the native command and returns a status-tagged `Result` containing `AppError` on failure. `ViewportRect` is registered explicitly. The geometry helper checks its object with `satisfies ViewportRect`, preserving the finite numeric values it constructs.
 
@@ -63,6 +64,7 @@ The render thread creates the Part 05 graph on the surface device. Its HDR targe
 ## Avoiding Win32 Airspace failures
 
 - Keep one top-level transparent WebView2 over one native DX12 surface; do not embed HWND children inside WebView2.
+- Keep Windows' native caption, resizing, and Snap. The main window requests a dark theme, with matching DWM caption/text/border colors on supported Windows versions. FC Studio skips the exact DWM overrides when high contrast is enabled.
 - Keep the WebView2 root transparent and put opaque backgrounds on controls/panels only.
 - Keep dropdowns and tooltips as HTML/WebView2 content with a z-index above panels. The test aspect menu is positioned above the viewport and remains in the WebView2 input region.
 - Do not place an additional native child window over the center viewport. Avoid WS_EX_TRANSPARENT tricks that make the WebView2 stop receiving input.
@@ -73,7 +75,7 @@ The render thread creates the Part 05 graph on the surface device. Its HDR targe
 
 For development, run `pnpm --dir apps/desktop dev` from the repository root and then `cargo run -p desktop --bin desktop` in another terminal. Vite and the Tauri dev URL both use `127.0.0.1:1420`.
 
-1. Start the desktop app on Windows 10/11 with WebView2 installed. The app should open quickly with a transparent center and a moving background visible behind it.
+1. Start the desktop app on Windows 10/11 with WebView2 installed. The center should show a dark backdrop until the actual DX12 scene replaces it, never the desktop behind the window. The `data-preview` attribute on `.viewport-frame` must become `ready` on a working device; an unavailable device should produce a visible error without leaving a transparent hole.
 2. Drag the left/right splitters and the bottom timeline edge. The preview must stay aligned to the center rectangle with no black flash, tearing or one-frame jump.
 3. Select each aspect mode (16:9, 9:16, 1:1, FIT). Verify the clipped preview follows the new rectangle and panels remain clickable. The preview must stay centred in the stage and keep the selected ratio: 16:9 is wider than tall, 1:1 is square, 9:16 is taller than wide, FIT fills the stage. In the Inspector, the Viewport readout must change shape with each mode, not just its label.
 4. Open the test dropdown over the center. Its menu must be visually above the preview and each item must respond to a click.

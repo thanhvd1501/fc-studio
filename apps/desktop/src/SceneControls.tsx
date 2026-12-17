@@ -6,9 +6,19 @@ import masters from '../../../assets/presets/masters.json'
 import moods from '../../../assets/presets/moods.json'
 import transitions from '../../../assets/presets/transitions.json'
 import {useEditor, realtime} from './stores/editor'
+import {Icon} from './EditorUI'
 import {CenterImageSize, DEFAULT_CENTER_SIZE, SceneImageGallery, sceneImageLabel} from './SceneImages'
 import {commands, type CenterImageShape} from './types/bindings'
-import type {SceneFx_Serialize as Scene, TransitionStyle, TitleLayout, Project_Serialize as Project} from './types/bindings'
+import type {Atmosphere, SceneFx_Serialize as Scene, TransitionStyle, TitleLayout, Project_Serialize as Project} from './types/bindings'
+
+const atmospheres = {
+  horizon: 'Sương mù chân trời', aurora: 'Sương mù cực quang', smoke: 'Khói sân khấu',
+  gold: 'Rò rỉ vàng', prism: 'Prism Flare', dream: 'Cảnh giấc mơ',
+  silkCurtain: 'Màn lụa cực quang', sunShafts: 'Nắng xuyên mây',
+  lunarHalo: 'Hào quang trăng', lensBokeh: 'Bokeh trôi',
+  nebula: 'Tinh vân', waterCaustics: 'Vân sáng mặt nước',
+  velvetDunes: 'Đồi nhung', anamorphicFlare: 'Vệt sáng điện ảnh',
+} satisfies Record<Atmosphere, string>
 
 const edit = (change: (project: Project) => void) => useEditor.getState().edit(change)
 const main = (project: Project) => project.compositions.find(c => c.id === project.mainCompositionId)
@@ -38,10 +48,10 @@ export function MasterPreset() {
   const id = useEditor(s => s.project?.sceneFx?.preset)
   const index = masters.findIndex(m => m.scene.preset === id)
   return <div className="master-preset">
-    <button aria-label="Previous preset" onClick={() => selectMaster((Math.max(index,0)+masters.length-1)%masters.length)}>‹</button>
+    <button aria-label="Previous preset" onClick={() => selectMaster((Math.max(index,0)+masters.length-1)%masters.length)}><Icon name="previous"/></button>
     <select aria-label="Master Preset" value={index} onChange={e => selectMaster(Number(e.target.value))}>
       <option value={-1} disabled>Custom</option>{masters.map((m,i) => <option key={m.scene.preset} value={i}>{m.name}</option>)}
-    </select><button aria-label="Next preset" onClick={() => selectMaster((index+1)%masters.length)}>›</button>
+    </select><button aria-label="Next preset" onClick={() => selectMaster((index+1)%masters.length)}><Icon name="next"/></button>
   </div>
 }
 
@@ -54,7 +64,16 @@ export function SceneSettings({project:p,quick}: {project:Project,quick:boolean}
   const preset=masters.find(m=>m.scene.preset===s.preset) ?? masters[0]!
   return <section className="scene-settings">
     {!quick && <><h4>Master Presets</h4><div className="scene-grid">{masters.map((m,i)=><button key={m.scene.preset} aria-pressed={p.sceneFx?.preset===m.scene.preset} onClick={()=>selectMaster(i)}>{m.name}</button>)}</div>
-    <h4>Màu sắc &amp; tâm trạng khung cảnh</h4><div className="scene-grid">{preset.moods.map(name=><button key={name} aria-pressed={p.moodPalette.name===name} onClick={()=>selectMood(name)}><i style={{backgroundColor:palette(name).accent}}/>{name}</button>)}</div></>}
+    <h4 id="scene-mood-heading">Màu sắc &amp; tâm trạng khung cảnh</h4>
+    <div className="scene-grid scene-moods" role="group" aria-labelledby="scene-mood-heading">
+      {preset.moods.map(name => {
+        const {primary,secondary,accent} = palette(name)
+        return <button key={name} aria-pressed={p.moodPalette.name===name} onClick={()=>selectMood(name)}>
+          <span aria-hidden="true" style={{background:`linear-gradient(90deg, ${primary} 40%, ${secondary} 40% 70%, ${accent} 70%)`}}/>
+          {name}
+        </button>
+      })}
+    </div></>}
     <h4>{quick?'Transform Visualizer':'Tùy chỉnh nhanh'}</h4>
     <Slider label="Quy mô" value={(s.scale??1)*100} min={5} max={400} change={v=>update(s=>{s.scale=v/100})}/>
     <Slider label="Độ mờ" value={(s.opacity??1)*100} min={0} max={100} change={v=>update(s=>{s.opacity=v/100})}/>
@@ -65,7 +84,7 @@ export function SceneSettings({project:p,quick}: {project:Project,quick:boolean}
       <option value="">Tắt</option>{Object.entries({champagne:'Bụi sâm panh',embers:'Than hồng nhung',stardust:'Bụi sao tinh tú',flares:'Pháo sáng 4 cánh',neonRain:'Mưa Neon'}).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
     <Slider label="Gió" value={(s.wind??0)*100} min={-100} max={100} change={v=>update(s=>{s.wind=v/100})}/>
     <label>Khí quyển<select value={p.sceneFx?.atmosphere??''} onChange={e=>update(s=>{s.atmosphere=e.target.value as Scene['atmosphere'] || null})}>
-      <option value="">Tắt</option>{Object.entries({horizon:'Sương mù chân trời',aurora:'Sương mù cực quang',smoke:'Khói sân khấu',gold:'Rò rỉ vàng',prism:'Prism Flare',dream:'Cảnh giấc mơ'}).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+      <option value="">Tắt</option>{Object.entries(atmospheres).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
     <label>Đèn sân khấu<input type="checkbox" checked={s.stageLights ?? false} onChange={e=>update(scene=>{scene.stageLights=e.target.checked})}/></label>
     {quick && <label>Bố cục tiêu đề<select value={p.quickMetadata.titleLayout} onChange={e=>edit(p=>{p.quickMetadata.titleLayout=e.target.value as TitleLayout})}>{['center','topLeft','topCenter','topRight','bottomLeft','bottomRight'].map(name=><option key={name}>{name}</option>)}</select></label>}
   </section>

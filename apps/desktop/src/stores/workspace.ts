@@ -1,4 +1,6 @@
 import { create } from 'zustand'
+import { isTauri } from '@tauri-apps/api/core'
+import type { PreviewState } from '../types/bindings'
 
 export type PreviewAspect = '16:9' | '9:16' | '1:1' | 'FIT'
 
@@ -9,7 +11,7 @@ type WorkspaceState = {
   timelineHeight: number
   overlayOpen: boolean
   menuOpen: boolean
-  nativeConnected: boolean
+  preview: PreviewState | null
   dpiScale: number
   lastRect: string
   renderError: string | null
@@ -18,7 +20,7 @@ type WorkspaceState = {
   setPanelSize: (side: 'left' | 'right' | 'timeline', size: number) => void
   setOverlayOpen: (open: boolean) => void
   setMenuOpen: (open: boolean) => void
-  setNativeConnected: (connected: boolean) => void
+  setPreview: (preview: PreviewState) => void
   setDpiScale: (scale: number) => void
   setLastRect: (rect: string) => void
   setRenderError: (error: string | null) => void
@@ -36,7 +38,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   resetView: () => set(initialView),
   overlayOpen: true,
   menuOpen: false,
-  nativeConnected: false,
+  preview: isTauri() ? { state: 'loading' } : null,
   dpiScale: typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1,
   lastRect: 'waiting for viewport',
   renderError: null,
@@ -48,7 +50,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   },
   setOverlayOpen: (overlayOpen) => set({ overlayOpen }),
   setMenuOpen: (menuOpen) => set({ menuOpen }),
-  setNativeConnected: (nativeConnected) => set({ nativeConnected }),
+  setPreview: (preview) => set({ preview }),
   setDpiScale: (dpiScale) => set({ dpiScale }),
   setLastRect: (lastRect) => set({ lastRect }),
   setRenderError: (renderError) => set({ renderError }),

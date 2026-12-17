@@ -1,6 +1,6 @@
 #[cfg(target_os = "windows")]
 mod windows_renderer {
-    use crate::ViewportStore;
+    use crate::{preview_status::{PreviewState, PreviewStatus}, ViewportStore};
     use raw_window_handle::{
         RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
     };
@@ -18,8 +18,18 @@ mod windows_renderer {
         app: AppHandle,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) {
-        if let Err(error) = render(hwnd, viewport, &app, &stop) {
-            let _ = app.emit("viewport-renderer-error", error);
+        // An uncaptured wgpu validation error can unwind this thread without
+        // shutting down the WebView. Never leave a hole into the desktop.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            render(hwnd, viewport, &app, &stop)
+        }));
+        let message = match result {
+            Ok(Ok(())) => return,
+            Ok(Err(message)) => message,
+            Err(_) => "DX12 preview stopped unexpectedly".to_owned(),
+        };
+        if !stop.load(std::sync::atomic::Ordering::Acquire) {
+            app.state::<PreviewStatus>().publish(PreviewState::Failed { message });
         }
     }
 
@@ -119,9 +129,10 @@ mod windows_renderer {
                 present_mode,
                 desired_maximum_frame_latency: 1,
                 alpha_mode: [
+                    // WebView2 needs transparency, not the underlying HWND.
+                    wgpu::CompositeAlphaMode::Opaque,
                     wgpu::CompositeAlphaMode::PreMultiplied,
                     wgpu::CompositeAlphaMode::PostMultiplied,
-                    wgpu::CompositeAlphaMode::Opaque,
                 ]
                 .into_iter()
                 .find(|mode| capabilities.alpha_modes.contains(mode))
@@ -145,18 +156,17 @@ mod windows_renderer {
                 .filter(|dir| dir.is_dir())
                 .unwrap_or(source_dir);
             let mut last_shader = None;
+            // Shader sources are embedded. Restricted install locations may
+            // prevent directory enumeration or watching; neither is required
+            // to render the first frame.
             let watcher = if directory.is_dir() {
-                let watcher = render_engine::hotreload::ShaderWatcher::start(&directory)
-                    .map_err(|e| e.to_string())?;
-                let files = std::fs::read_dir(&directory)
-                    .map_err(|e| e.to_string())?
-                    .filter_map(Result::ok)
-                    .map(|e| e.path())
-                    .collect::<Vec<_>>();
-                if let Err(e) = graph.reload(files) {
-                    let _ = app.emit("viewport-renderer-error", e.message);
+                if let Ok(files) = std::fs::read_dir(&directory) {
+                    let paths = files.filter_map(Result::ok).map(|e| e.path());
+                    if let Err(e) = graph.reload(paths) {
+                        let _ = app.emit("viewport-renderer-error", e.message);
+                    }
                 }
-                Some(watcher)
+                render_engine::hotreload::ShaderWatcher::start(&directory).ok()
             } else {
                 None
             };
@@ -164,6 +174,8 @@ mod windows_renderer {
             let mut last_size = (width, height);
             let mut media = crate::preview_media::PreviewMedia::new().map_err(|e|e.message)?;
             let mut media_error = String::new();
+            let status = app.state::<PreviewStatus>();
+            let mut presented = false;
 
             while !stop.load(std::sync::atomic::Ordering::Acquire) {
                 let mut current_client = RECT {
@@ -194,6 +206,10 @@ mod windows_renderer {
                     continue;
                 };
                 let clip = rect.physical_clip(width, height);
+                if clip.is_none() && presented {
+                    presented = false;
+                    status.publish(PreviewState::Loading);
+                }
                 if let Some(watcher) = &watcher {
                     let changes = std::iter::from_fn(|| watcher.try_next_change())
                         .collect::<std::collections::HashSet<_>>();
@@ -211,6 +227,10 @@ mod windows_renderer {
                 let frame = match surface.get_current_texture() {
                     Ok(frame) => frame,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                        if presented {
+                            presented = false;
+                            status.publish(PreviewState::Loading);
+                        }
                         surface.configure(&device, &config);
                         continue;
                     }
@@ -268,7 +288,7 @@ mod windows_renderer {
                             view: &view,
                             resolve_target: None,
                             ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                                 store: wgpu::StoreOp::Store,
                             },
                         })],
@@ -277,7 +297,13 @@ mod windows_renderer {
                     queue.submit([encoder.finish()]);
                 }
                 frame.present();
-
+                if !presented && clip.is_some() {
+                    // Present queues this actual scene for display. Do not
+                    // block on a GPU fence here: an occluded Windows window
+                    // can defer composition even with a valid swap chain.
+                    presented = true;
+                    status.publish(PreviewState::Ready);
+                }
             }
             Ok(())
         })

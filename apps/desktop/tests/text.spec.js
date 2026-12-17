@@ -48,6 +48,14 @@ test('title tools preserve timing and support switching modes and undo', async (
   await panel.getByRole('button', { name: 'Phông chữ', exact: true }).click()
   await expect(panel.getByLabel('Nhóm')).toHaveValue('Tất cả')
   await expect(panel.getByRole('alert')).toHaveCount(0)
+  const size = panel.getByLabel('Cỡ chữ (px)')
+  await size.fill('')
+  await size.pressSequentially('108')
+  await size.press('Enter')
+  await expect(size).toHaveValue('108')
+  await size.fill('700')
+  await size.press('Enter')
+  await expect(size).toHaveValue('108')
   await panel.getByRole('button', { name: 'Lớp phủ', exact: true }).click()
   await expect(panel.getByLabel('Màu chữ')).toBeVisible()
 
@@ -56,8 +64,59 @@ test('title tools preserve timing and support switching modes and undo', async (
     return useEditor.getState().project.lyricDocument
   })
   expect(doc.settings.karaoke).toBe(false)
+  expect(doc.textMaterial.fontSizePx).toBe(108)
   expect(doc.settings.beatSync).toBe(true)
   expect(doc.animation.inAnimation).toBe('slide')
   expect(doc.lines[0].text).toBe('những ánh sáng lấp lánh')
   expect(doc.lines[0].startMs).toBe(11950)
+})
+
+test('font picker handles unavailable family, cancel, local file and quoted Windows paths', async ({ page }) => {
+  await page.goto('/')
+  const path = 'C:\\Phông chữ\\Đường về.ttf'
+  await page.evaluate(async ({ project, path }) => {
+    const { useEditor } = await import('/src/stores/editor.ts')
+    project.audioSettings.track = null
+    useEditor.setState({ project, past: [], future: [] })
+    const choices = [null, path]
+    const system = [{ family: 'Segoe UI', category: 'Sans' }, { family: 'Times New Roman', category: 'Serif' }]
+    const extra = { family: 'Đường về', category: 'Script' }
+    let id = 0
+    window.fontCommits = []
+    window.isTauri = true
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
+    window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+      transformCallback: () => ++id,
+      unregisterCallback() {},
+      invoke: async (name, args) => {
+        if (name === 'plugin:event|listen') return ++id
+        if (name === 'text_fonts') return args.fontFiles.includes(path) ? [...system, extra] : system
+        if (name === 'choose_font_file') return choices.shift()
+        if (name === 'text_import_font') return args.path === path ? [extra] : []
+        if (name === 'editor_commit') {
+          window.fontCommits.push(args.project.lyricDocument)
+          return [args.project, { canUndo: true, canRedo: false }]
+        }
+        return null
+      },
+    }
+  }, { project: fixture, path })
+  await page.getByRole('button', { name: 'Đầu đề', exact: true }).click()
+  const panel = page.locator('.text-studio')
+  await panel.getByRole('button', { name: 'Phông chữ', exact: true }).click()
+  const family = panel.getByLabel('Phông chữ', { exact: true })
+  await expect(family.locator('option:checked')).toContainText('Segoe UI')
+  await panel.getByLabel('Nhóm').selectOption('Serif')
+  await family.selectOption('Times New Roman')
+  const browse = panel.getByRole('button', { name: 'Chọn tệp phông chữ…' })
+  await browse.click()
+  await expect(family).toHaveValue('Times New Roman')
+  await browse.click()
+  await expect(family).toHaveValue('Đường về')
+  await panel.getByLabel('Đường dẫn .ttf / .otf').fill('"' + path + '"')
+  await panel.getByRole('button', { name: 'Nhập phông chữ' }).click()
+  await expect(panel.getByLabel('Đường dẫn .ttf / .otf')).toHaveValue('')
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.fontCommits.at(-1)?.settings.fontFiles)).toEqual([path])
 })

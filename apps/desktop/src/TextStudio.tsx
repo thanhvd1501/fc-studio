@@ -58,14 +58,14 @@ function Motion({ lyrics, edit }: { lyrics: LyricDocument_Serialize; edit: EditL
   </>
 }
 
-function Fonts({ lyrics, edit }: { lyrics: LyricDocument_Serialize; edit: EditLyrics }) {
+function Fonts({ lyrics, edit, hasTitle }: { lyrics: LyricDocument_Serialize; edit: EditLyrics; hasTitle: boolean }) {
   const [fonts, setFonts] = useState<FontEntry[]>([])
   const [group, setGroup] = useState('Tất cả')
   const [path, setPath] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   // Project snapshots clone arrays on every edit. Reload the catalog only for path changes.
-  const fontPaths = JSON.stringify(lyrics.settings.fontFiles)
+  const fontPaths = JSON.stringify(lyrics.settings.fontFiles ?? [])
   useEffect(() => {
     if (!isTauri()) return
     let active = true
@@ -90,9 +90,16 @@ function Fonts({ lyrics, edit }: { lyrics: LyricDocument_Serialize; edit: EditLy
   }, [])
 
   async function importFont() {
-    const file = path.trim()
     setBusy(true)
     try {
+      // Windows "Copy as path" surrounds filenames with double quotes.
+      let file = path.trim().replace(/^"(.+)"$/, '$1')
+      if (!file) {
+        const selected = await commands.chooseFontFile()
+        if (selected.status === 'error') throw Error(selected.error.message)
+        if (!selected.data) return
+        file = selected.data
+      }
       const result = await commands.textImportFont(file)
       if (result.status === 'error') throw Error(result.error.message)
       const family = result.data[0]?.family
@@ -103,6 +110,7 @@ function Fonts({ lyrics, edit }: { lyrics: LyricDocument_Serialize; edit: EditLy
         return [...entries.values()].sort((a, b) => a.family.localeCompare(b.family))
       })
       edit(doc => {
+        doc.settings.fontFiles ??= []
         if (!doc.settings.fontFiles.includes(file)) doc.settings.fontFiles.push(file)
         doc.textMaterial.fontFamily = family
       })
@@ -114,23 +122,35 @@ function Fonts({ lyrics, edit }: { lyrics: LyricDocument_Serialize; edit: EditLy
   }
 
   const current = lyrics.textMaterial.fontFamily
+  const unavailable = fonts.length > 0 && !fonts.some(font => font.family === current)
+  const fallback = unavailable && ['Segoe UI', 'Arial', 'DejaVu Sans']
+    .find(name => fonts.some(font => font.family === name))
+  const fontSize = lyrics.textMaterial.fontSizePx ?? 64
   return <>
     <SelectField label="Nhóm" value={group} onChange={setGroup}>
       {['Tất cả', 'Sans', 'Serif', 'Display', 'Script', 'Mono'].map(name => <option key={name}>{name}</option>)}
     </SelectField>
     <SelectField label="Phông chữ" value={current} onChange={value => edit(doc => { doc.textMaterial.fontFamily = value })}>
-      <option>{current}</option>
-      {fonts.filter(font => (group === 'Tất cả' || font.category === group) && font.family !== current)
-        .map(font => <option key={font.family}>{font.family}</option>)}
+      {(!fonts.some(font => font.family === current && (group === 'Tất cả' || font.category === group))) &&
+        <option value={current}>{fallback ? fallback + ' (thay cho ' + current + ')' : current}</option>}
+      {fonts.filter(font => group === 'Tất cả' || font.category === group)
+        .map(font => <option key={font.family} value={font.family}>{font.family}</option>)}
     </SelectField>
-    <label>Cỡ chữ (px)<input type="number" min="8" max="512" value={lyrics.textMaterial.fontSizePx ?? 64}
-      onChange={event => {
-        const size = event.target.valueAsNumber
-        if (size >= 8 && size <= 512) edit(doc => { doc.textMaterial.fontSizePx = size })
-      }} /></label>
+    {unavailable && <p role="status">Không tìm thấy {current}. Chọn phông khác hoặc nhập tệp phông chữ.</p>}
+    <label>Cỡ chữ (px)<input key={fontSize} type="number" min="8" max="512" defaultValue={fontSize}
+      onBlur={event => {
+        const input = event.currentTarget
+        const size = input.valueAsNumber
+        if (!(size >= 8 && size <= 512)) input.value = String(fontSize)
+        else if (size !== fontSize) edit(doc => { doc.textMaterial.fontSizePx = size })
+      }}
+      onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
+    {!hasTitle && !lyrics.lines.length && <p>Nhập đầu đề hoặc lời bài hát để xem phông chữ.</p>}
+    {(hasTitle || lyrics.lines.length > 0) && lyrics.settings.inMs > 0 && lyrics.animation.inAnimation !== 'none' &&
+      <p>Phát hoặc kéo qua đoạn chữ xuất hiện để xem phông chữ.</p>}
     <label>Đường dẫn .ttf / .otf<input value={path} placeholder="Kéo thả tệp hoặc dán đường dẫn"
       onChange={event => setPath(event.target.value)} /></label>
-    <button disabled={busy || !path.trim()} onClick={importFont}>Nhập phông chữ</button>
+    <button disabled={busy || !isTauri()} onClick={importFont}>{path.trim() ? 'Nhập phông chữ' : 'Chọn tệp phông chữ…'}</button>
     {error && <p role="alert">{error}</p>}
   </>
 }
@@ -258,7 +278,7 @@ export function TextStudio() {
       <label>Ánh sáng<input type="range" min="0" max="3" step="0.05" value={lyrics.textMaterial.glowIntensity ?? 0}
         onChange={event => { const value = event.target.valueAsNumber; editLyrics(doc => { doc.textMaterial.glowIntensity = value }) }} /></label>
     </>}
-    {tab === 'Phông chữ' && <Fonts lyrics={lyrics} edit={editLyrics} />}
+    {tab === 'Phông chữ' && <Fonts lyrics={lyrics} edit={editLyrics} hasTitle={Boolean(project.quickMetadata.songTitle.trim())} />}
     {tab === 'Phong cách' && <>
       <SelectField label="Danh mục" value={category} onChange={setCategory}>
         <option value="all">Tất cả</option><option value="lux">4K sang trọng</option>

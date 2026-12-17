@@ -17,6 +17,7 @@ Thời gian shader lấy từ frame index và fps. Trường hạt tính vị tr
 | `vinyl_vu.wgsl` | Rãnh vinyl, phản sáng quay và kim VU theo RMS |
 | `pulse_visualizers.wgsl` | Hai dạng ECG, gai hướng tâm, sóng đối xứng và vòng quỹ đạo; dùng phổ và xung beat |
 | `atmosphere.wgsl` | FBM bốn octave với sáu kiểu mặt nạ và màu |
+| `modern_atmospheres.wgsl` | Tám hiệu ứng khí quyển theo bảng màu, thời gian và gió. Không cần thêm texture hay lượt render |
 | `scene.wgsl` | Chọn visualizer, đặt vị trí và trộn khí quyển vào HDR |
 | `particles.wgsl` | Compute `simulate`, vertex `sprite`, fragment `shade`. Năm kiểu gồm bụi sâm panh, than hồng, bụi sao, pháo sáng và mưa neon |
 | `transition_{family}.wgsl` | 12 hàm lấy mẫu theo họ được liệt kê dưới đây |
@@ -28,7 +29,7 @@ Scene và Director tái sử dụng ABI Part 05. Group 0 chứa time/palette ở
 
 | Pass | `options` | `transform` | `effects` |
 | --- | --- | --- | --- |
-| Scene | visualizer từ 0 theo bảng ánh xạ Rust, số dải phổ, khí quyển từ 1 hoặc 0 để tắt, reserved | offset UV X/Y, scale, opacity | xung đã làm mượt, kick, reserved, reserved |
+| Scene | visualizer từ 0 theo bảng ánh xạ Rust, số dải phổ, khí quyển từ 1 hoặc 0 để tắt, đèn sân khấu | offset UV X/Y, scale, opacity | xung đã làm mượt, kick, dạng ảnh giữa, tỷ lệ khung hình |
 | Director | family từ 1 hoặc 0 để tắt, tiến độ clip, góc radian, tần số | tiến độ composition, pan, zoom, kick | intensity ở X |
 
 Particle compute dùng layout riêng. Group 0 binding 0 là ba vec4 (48 byte) chứa `[seconds,bass,wind,species]`, `[primary RGB,aspect]`, `[accent RGBA]`. Binding 1 là storage read-write. Mỗi instance chiếm 32 byte, gồm tâm XY và nửa kích thước XY theo NDC, rồi RGB và species. Vertex đọc chính buffer này với step mode Instance. Mỗi workgroup có 64 invocation và mỗi instance vẽ sáu đỉnh.
@@ -38,9 +39,10 @@ Particle compute dùng layout riêng. Group 0 binding 0 là ba vec4 (48 byte) ch
 Các catalog trong `assets/presets/` là mảng JSON. Desktop bundle đóng gói chúng khi build. Khi người dùng chọn, editor ghi bản sao tham số đã giải quyết vào project và tạo một mục undo. Export có thể dựng lại project ngay cả sau khi catalog được đổi tên.
 
 - `masters.json` chứa `name`, danh sách tên `moods` và `scene` theo kiểu Rust `SceneFx`. `scene.preset` là ID duy nhất. Các lựa chọn `visualizer` gồm `radialBars`, `silkOscilloscope`, `dotMatrix3d`, `liquidWave`, `vinylVu`, `ecgRing`, `ecgLine`, `radialSpikes`, `dualMirrorWave`, `orbitPulseRing`.
-- `particles` nhận `champagne`, `embers`, `stardust`, `flares`, `neonRain` hoặc null. `atmosphere` nhận `horizon`, `aurora`, `smoke`, `gold`, `prism`, `dream` hoặc null.
+- `particles` nhận `champagne`, `embers`, `stardust`, `flares`, `neonRain` hoặc null. `atmosphere` giữ sáu lựa chọn cũ (`horizon`, `aurora`, `smoke`, `gold`, `prism`, `dream`), bổ sung `silkCurtain`, `sunShafts`, `lunarHalo`, `lensBokeh`, `nebula`, `waterCaustics`, `velvetDunes`, `anamorphicFlare`; null để tắt.
 - `position` có hai số theo đơn vị UV. Mỗi tọa độ, `wind`, `kick`, `pan`, `zoom` thuộc [−1,1]. `scale` thuộc [0.05,4], `opacity` thuộc [0,1] và `bars` là số nguyên 128–144.
-- `moods.json` dùng `MoodPalette` với tên duy nhất và sáu màu sRGB dạng `#RRGGBB` cho `background`, `primary`, `secondary`, `accent`, `text`, `glow`. Mood đầu tiên là mặc định của master.
+- `moods.json` dùng `MoodPalette` với tên duy nhất và sáu màu sRGB dạng `#RRGGBB` cho `background`, `primary`, `secondary`, `accent`, `text`, `glow`. Mood đầu tiên **trong danh sách của từng master** là mặc định của master đó.
+- **Viz → Màu sắc & tâm trạng khung cảnh** có 19 bảng màu cho mỗi master. Dải màu trên mỗi nút hiển thị lần lượt `primary`, `secondary`, `accent`. Chọn bảng màu không đổi ảnh nền hoặc thông số hiệu ứng đang dùng. Chỉnh từng màu ở tab **Nhanh** nếu cần.
 - `transitions.json` chứa 120 mẫu. Mỗi mẫu có `id`, `name`, `group`, `durationMs`, `intensity` trong [0,1] và `style` gồm `family`, `angle` tính bằng radian, `frequency` trong [1,64]. Khi bấm mẫu, FX chèn clip tại playhead. Cường độ tăng rồi giảm theo nửa chu kỳ sin. Khoảng hoạt động là [startMs,endMs). Nếu clip chồng nhau, clip được chèn sau có ưu tiên.
 
 | Nhóm | Family |
@@ -53,7 +55,7 @@ Các catalog trong `assets/presets/` là mảng JSON. Desktop bundle đóng gói
 ## Thêm preset
 
 1. Sao chép một phần tử trong `masters.json`, đặt ID và tên mới, chọn visualizer, hạt, khí quyển và thông số camera.
-2. Chọn ít nhất bốn tên mood hiện có. Để tạo mood mới, thêm một palette vào `moods.json` rồi tham chiếu tên đó.
+2. Liệt kê đủ các mood của `moods.json` một lần trong mỗi master, ưu tiên mood mặc định ở đầu. Khi thêm mood mới, nối tên vào cuối danh sách của từng master để giữ nguyên thứ tự cũ rồi cập nhật số lượng mong đợi trong các bài kiểm thử.
 3. Để thêm một transition, sao chép phần tử cùng họ trong `transitions.json`, đặt ID duy nhất và chỉnh tham số. Ví dụ dưới đây tạo dải prism hẹp trong 600 ms.
 
 ```json
@@ -66,13 +68,13 @@ Các catalog trong `assets/presets/` là mảng JSON. Desktop bundle đóng gói
 
 - `cargo test -p render-engine --test scene` kiểm tra Naga, pipeline GPU và giữ pipeline cũ nếu hot-reload lỗi.
 - `cargo test -p video-exporter` so sánh byte NV12 sau khi Preview tua ngược với Export dựng trực tiếp cùng frame cho cả 12 họ. Bài MP4 ngắn xuất 720p30, kiểm tra 60 frame, mốc xung âm thanh và thời lượng mux.
-- `pnpm --dir apps/desktop exec playwright test` bấm mọi master và bốn mood cho mỗi master, đo thao tác chọn đến lúc editor cập nhật, rồi kiểm tra tìm kiếm, chèn và undo. Phép đo browser không bao gồm độ trễ IPC, GPU và trình bày lên màn hình.
+- `pnpm --dir apps/desktop exec playwright test` bấm mọi master và 19 mood cho mỗi master, kiểm tra sáu màu đã chọn và đo thao tác chọn đến lúc editor cập nhật, rồi kiểm tra tìm kiếm, chèn và undo. Phép đo browser không bao gồm độ trễ IPC, GPU và trình bày lên màn hình.
 
 Ngày 11/12/2026, Playwright trên Edge đo tối đa 9,3 ms cho 40 thao tác chọn master và mood. Test DX12 cho cùng kết quả NV12 ở cả 12 họ transition sau khi tua. Bản MP4 720p30 dài hai giây có 60 frame, với đỉnh âm thanh của từng xung nằm trong một frame so với tâm clip tương ứng.
 
 ## Preset ECG và pulse
 
-Circular ECG / Pulse Ring chạy hình P–QRS–T quanh vòng sáng; Linear ECG / Horizon Pulse chạy cùng hình xung ngang với vệt sáng tắt dần. Cả hai có bốn xung cao thấp xen kẽ với khoảng cách lệch, đỉnh nhọn, hõm sâu và một nhịp nảy phụ nhỏ; bass, onset và phổ tăng cường chúng mà không làm mất khác biệt giữa các đỉnh. Radial Spikes có gai thuôn theo từng dải phổ, Dual Mirror Wave có hai đường sóng đối xứng, Orbit Pulse Ring gồm ba quỹ đạo có pha riêng. Mỗi master dùng bốn palette có sẵn; vị trí, tỷ lệ, độ mờ và số dải phổ chỉnh trong Nhanh hoặc Viz; pan, zoom và kick trong FX. Gió tiếp tục điều khiển lớp hạt đã chọn.
+Circular ECG / Pulse Ring chạy hình P–QRS–T quanh vòng sáng; Linear ECG / Horizon Pulse chạy cùng hình xung ngang với vệt sáng tắt dần. Cả hai có bốn xung cao thấp xen kẽ với khoảng cách lệch, đỉnh nhọn, hõm sâu và một nhịp nảy phụ nhỏ; bass, onset và phổ tăng cường chúng mà không làm mất khác biệt giữa các đỉnh. Radial Spikes có gai thuôn theo từng dải phổ, Dual Mirror Wave có hai đường sóng đối xứng, Orbit Pulse Ring gồm ba quỹ đạo có pha riêng. Mỗi master dùng chung danh mục màu; vị trí, tỷ lệ, độ mờ và số dải phổ chỉnh trong Nhanh hoặc Viz; pan, zoom và kick trong FX. Gió tiếp tục điều khiển lớp hạt đã chọn.
 
 Cả preview và xuất video dùng cùng shader Scene và bảng audio đã phân tích. Xung bắt ngay vào onset rồi giảm theo hàm mũ 115 ms, về 0 sau 460 ms, không tích lũy theo số frame đã phát. Có thể tua hoặc xuất đoạn mà không cần chạy bù. Kick điều chỉnh biên độ xung và vẫn giữ điều khiển camera hiện có; glow được vẽ cộng có giới hạn trước khi vẽ media overlay và tiêu đề.
 
@@ -81,6 +83,12 @@ Cả preview và xuất video dùng cùng shader Scene và bảng audio đã ph�
 Trong **Viz → Master Presets**, chọn **Neon Crown** để xem tám cụm gai phổ hướng vào và ra khỏi vòng sáng. **Prism HUD** có thang cung đứt đoạn, các đỉnh xung và hai dải sóng mảnh đan nhau. Cả hai dùng Midnight Neon mặc định; đổi mood để thay bảng màu mà không đổi ảnh nền. Nếu có ảnh giữa, vòng tự giãn ra để chừa chỗ cho ảnh.
 
 **Đèn sân khấu** trong Viz hoặc Nhanh bật/tắt riêng các chùm tia quét chéo từ hai bên. Đèn dùng cùng nhịp đã làm mượt, không phụ thuộc vào khí quyển hoặc độ mờ của sóng. Có thể bật đèn trên ECG và các master khác. Hai master mới đặt `stageLights: true`; dự án cũ không có trường này mặc định tắt.
+
+## Khí quyển
+
+Trong **Viz** hoặc **Nhanh → Khí quyển**, chọn Màn lụa cực quang, Nắng xuyên mây, Hào quang trăng, Bokeh trôi, Tinh vân, Vân sáng mặt nước, Đồi nhung hoặc Vệt sáng điện ảnh. Mỗi kiểu dùng bảng màu hiện tại, chừa ảnh giữa, giảm sáng ở vùng tiêu đề và các đỉnh phổ. Chọn **Tắt** để bỏ riêng khí quyển, không tắt hạt hay đèn sân khấu.
+
+Thanh **Gió** tác động đến hạt và cả tám hiệu ứng mới. Trường `color.xy` trong lượt Scene lần lượt chứa nửa kích thước ảnh giữa và gió. Chuyển động khí quyển lấy thời gian từ khung hình, độc lập với nhịp phổ âm thanh, để tua và xuất cùng một mốc không bị lệch.
 
 ## Part 09 integration
 

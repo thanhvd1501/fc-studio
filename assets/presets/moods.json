@@ -34,5 +34,140 @@
     "accent": "#e3f6af",
     "text": "#fafbff",
     "glow": "#80deff"
+  },
+  {
+    "name": "Ember Rush",
+    "background": "#210f12",
+    "primary": "#ff7347",
+    "secondary": "#c63658",
+    "accent": "#ffd65d",
+    "text": "#fff4e8",
+    "glow": "#ff5736"
+  },
+  {
+    "name": "Coral Reef",
+    "background": "#13172b",
+    "primary": "#ff8278",
+    "secondary": "#6263bb",
+    "accent": "#58f1db",
+    "text": "#fff5ef",
+    "glow": "#ff9e94"
+  },
+  {
+    "name": "Peach Bloom",
+    "background": "#271820",
+    "primary": "#ffbc98",
+    "secondary": "#d46d98",
+    "accent": "#ffe1b3",
+    "text": "#fff7f3",
+    "glow": "#ffae9f"
+  },
+  {
+    "name": "Desert Gold",
+    "background": "#201816",
+    "primary": "#edbc83",
+    "secondary": "#a46b44",
+    "accent": "#83cfce",
+    "text": "#fff4de",
+    "glow": "#efab67"
+  },
+  {
+    "name": "Citrus Pop",
+    "background": "#171e10",
+    "primary": "#d4ff4d",
+    "secondary": "#56bc61",
+    "accent": "#ffac33",
+    "text": "#faffee",
+    "glow": "#b7f556"
+  },
+  {
+    "name": "Moss Garden",
+    "background": "#111e1a",
+    "primary": "#98d991",
+    "secondary": "#54816a",
+    "accent": "#f2d999",
+    "text": "#f4f9e7",
+    "glow": "#a4e4a5"
+  },
+  {
+    "name": "Jade Rain",
+    "background": "#061d19",
+    "primary": "#40f6ae",
+    "secondary": "#119099",
+    "accent": "#d5ff75",
+    "text": "#ecfff3",
+    "glow": "#1de6af"
+  },
+  {
+    "name": "Tidal Pool",
+    "background": "#061b27",
+    "primary": "#57e4fd",
+    "secondary": "#2172bd",
+    "accent": "#62ffc6",
+    "text": "#edfbff",
+    "glow": "#61c9ff"
+  },
+  {
+    "name": "Blue Hour",
+    "background": "#101630",
+    "primary": "#6daaff",
+    "secondary": "#5144cb",
+    "accent": "#ffad6e",
+    "text": "#fffafd",
+    "glow": "#6191ff"
+  },
+  {
+    "name": "Polar Night",
+    "background": "#0b1028",
+    "primary": "#879bff",
+    "secondary": "#4066b8",
+    "accent": "#a8f3ff",
+    "text": "#f4f6ff",
+    "glow": "#738fff"
+  },
+  {
+    "name": "Royal Orbit",
+    "background": "#1b0e30",
+    "primary": "#bc76ff",
+    "secondary": "#6941d8",
+    "accent": "#ffdb70",
+    "text": "#fff4ff",
+    "glow": "#c27bff"
+  },
+  {
+    "name": "Candy Sky",
+    "background": "#22102d",
+    "primary": "#ff81ce",
+    "secondary": "#9f60ee",
+    "accent": "#5acfff",
+    "text": "#fff3ff",
+    "glow": "#ff77de"
+  },
+  {
+    "name": "Rose Quartz",
+    "background": "#26131e",
+    "primary": "#ffa2b6",
+    "secondary": "#a76886",
+    "accent": "#dabaff",
+    "text": "#fff4f8",
+    "glow": "#ff9ac5"
+  },
+  {
+    "name": "Ruby Noir",
+    "background": "#200d18",
+    "primary": "#ff416a",
+    "secondary": "#a9336c",
+    "accent": "#ffd1b0",
+    "text": "#fff3f6",
+    "glow": "#fc3962"
+  },
+  {
+    "name": "Silver Mist",
+    "background": "#12171d",
+    "primary": "#dae4ed",
+    "secondary": "#78889d",
+    "accent": "#ffffff",
+    "text": "#f4f7fb",
+    "glow": "#c5dcf4"
   }
 ]

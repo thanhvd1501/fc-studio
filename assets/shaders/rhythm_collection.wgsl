@@ -44,15 +44,31 @@ fn halo_coords(p: vec2<f32>, b: Rhythm) -> Halo {
     return Halo(a, r, base + 0.023 * b.beat * room, room, bin, along, signal, tint);
 }
 
+// Twelve petal centers sample twelve different parts of the FFT. Interpolate
+// around the circle, including the last-to-first join, rather than snapping
+// the outline and its glow to the nearest petal's height.
+fn lotus_petal_band(turn: f32) -> f32 {
+    let petal = (turn + 0.5) * 12.0;
+    let lower = floor(petal);
+    let a = spectral_curve(fract((lower + 0.5) / 12.0));
+    let b = spectral_curve(fract((lower + 1.5) / 12.0));
+    return mix(a, b, smoothstep(0.0, 1.0, fract(petal)));
+}
+
 // Two interlocking corollas with luminous veins and unequal per-petal reach.
 fn frost_lotus(h: Halo, b: Rhythm) -> vec3<f32> {
     let d = h.radius - h.base;
     let theta = h.angle;
     let crest = pow(0.5 + 0.5 * cos(12.0 * theta), 0.68);
-    let petal = fract(round(theta * 12.0 / PULSE_TAU) / 12.0 + 0.5);
-    let band = spectral_curve(petal + 1.0 / 24.0);
+    let band = lotus_petal_band(theta / PULSE_TAU);
     let length_a = (0.041 + 0.052 * b.beat + 0.148 * band) * h.room;
-    let length_b = (0.030 + 0.035 * b.beat + 0.078 * spectral_curve(abs(theta) * 2.0 / PULSE_TAU)) * h.room;
+    // A folded axis has no jump at the ends. Keep the original spectrum
+    // spacing away from the horizontal axis, easing only the endpoints.
+    let folded = clamp(abs(theta) * 2.0 / PULSE_TAU, 0.0, 1.0);
+    let edge_room = min(folded, 1.0 - folded);
+    let ease = 1.0 - smoothstep(0.0, 0.085, edge_room);
+    let back_band = spectral_curve(mix(folded, 0.5 - 0.5 * cos(theta), ease));
+    let length_b = (0.030 + 0.035 * b.beat + 0.078 * back_band) * h.room;
     let leaf = crest * length_a;
     let rear = length_b * (1.0 - crest);
     let ice = mix(h.tint, vec3<f32>(1.0), 0.39);

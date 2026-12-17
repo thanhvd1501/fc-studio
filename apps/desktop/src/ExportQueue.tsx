@@ -1,5 +1,6 @@
+import { Icon } from './EditorUI'
 import { useEditor } from './stores/editor'
-import { Channel } from '@tauri-apps/api/core'
+import { Channel, isTauri } from '@tauri-apps/api/core'
 import { useRef, useState } from 'react'
 import {
   commands, type AspectRatio, type ExportConfig_Serialize, type Project_Serialize, type Resolution,
@@ -33,7 +34,7 @@ export function ExportQueue() {
   async function run(action: () => Promise<void>) {
     setBusy(true)
     setMessage('')
-    try { await action() } catch (e) { setMessage(String(e)) } finally { setBusy(false) }
+    try { await action() } catch (e) { setMessage(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
   async function load() {
     const result = await commands.loadExportProject(path.trim())
@@ -41,16 +42,25 @@ export function ExportQueue() {
     setProject(result.data)
     setConfig(result.data.exportConfig)
   }
+  async function chooseOutput() {
+    if (!config) return
+    if (!isTauri()) throw Error('Hãy mở ứng dụng Windows để chọn nơi lưu video.')
+    const result = await commands.chooseExportFile(config.outputPath?.trim() ?? '')
+    if (result.status === 'error') throw Error(result.error.message)
+    if (result.data) setConfig({ ...config, outputPath: result.data })
+  }
   async function enqueue() {
     if (!project || !config?.outputPath) return
-    const output = config.outputPath
+    const output = config.outputPath.trim()
     const channel = new Channel<unknown>()
-    let previousState = 0
+    let previousState: number | undefined
+    let resolvedOutput = output
     channel.onmessage = packet => {
       if (!(packet instanceof ArrayBuffer) || packet.byteLength < 13) return
       const data = new DataView(packet)
       const state = data.getUint8(0)
       const id = data.getUint32(1,true)
+      if (state === 0) resolvedOutput = new TextDecoder().decode(packet.slice(13))
       if (state === 1) {
         const percent = data.getFloat32(5, true)
         const fps = data.getFloat32(9, true)
@@ -61,23 +71,22 @@ export function ExportQueue() {
       }
       if (state === previousState) return
       previousState = state
-      const status = state === 1 ? 'Exporting'
+      const status = state === 0 ? 'Queued' : state === 1 ? 'Exporting'
         : state === 2 ? 'Complete' : new TextDecoder().decode(packet.slice(13))
-      setRows(list => [...list.filter(row => row.id !== id), { id, path: output, state, status }]
+      setRows(list => [...list.filter(row => row.id !== id), { id, path: resolvedOutput, state, status }]
         .sort((a, b) => a.id - b.id))
     }
-    const result = await commands.enqueueExport(project,config,channel)
+    const result = await commands.enqueueExport(project, { ...config, outputPath: output }, channel)
     if (result.status === 'error') throw Error(result.error.message)
-    setRows(list => list.some(r => r.id === result.data) ? list : [...list,{ id:result.data,path:output,state:0,status:'Queued' }])
   }
   async function cancel(id:number) {
     const result=await commands.cancelExport(id)
     if(result.status==='error') throw Error(result.error.message)
   }
 
-  return <><button className="export-button" onClick={() => { const current = useEditor.getState().project; if(current){setProject(current);setConfig(current.exportConfig)} dialog.current?.showModal() }}>Export <span>↗</span></button>
+  return <><button className="export-button" onClick={() => { const current = useEditor.getState().project; setMessage(''); if(current){setProject(current);setConfig(current.exportConfig)} dialog.current?.showModal() }}>Export <Icon name="arrowUpRight" size={15}/></button>
     <dialog ref={dialog} className="export-dialog" aria-label="Render queue">
-      <header><h2>Render queue</h2><button onClick={() => dialog.current?.close()} aria-label="Close render queue">×</button></header>
+      <header><h2>Render queue</h2><button onClick={() => dialog.current?.close()} aria-label="Close render queue" className="icon-button"><Icon name="close"/></button></header>
       <label>Project file (.mvproj)<input value={path} disabled={busy} onChange={e => { setPath(e.target.value); setProject(undefined); setConfig(undefined) }} /></label>
       <button disabled={busy || !path.trim()} onClick={() => void run(load)}>Load project</button>
       {project && config && <fieldset disabled={busy}><legend>{project.name}</legend>
@@ -85,8 +94,12 @@ export function ExportQueue() {
         <label>Aspect ratio<select value={config.aspectRatio} onChange={e=>setConfig({...config,aspectRatio:e.target.value as AspectRatio})}>{aspects.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
         <label>FPS<input type="number" min="1" max="240" value={config.fps} onChange={e=>setConfig({...config,fps:Number(e.target.value)})}/></label></div>
         <label>Audio<select value={!config.includeAudio?'off':config.losslessAudio?'alac':'aac'} onChange={e=>setConfig({...config,includeAudio:e.target.value!=='off',losslessAudio:e.target.value==='alac'})}><option value="aac">AAC 320 kbps</option><option value="alac">Lossless (ALAC)</option><option value="off">Video only</option></select></label>
-        <label>Output MP4 path<input value={config.outputPath ?? ''} onChange={e=>setConfig({...config,outputPath:e.target.value})}/></label>
-        <button disabled={!config.outputPath?.trim()} onClick={()=>void run(enqueue)}>Add to queue</button>
+        <label>Output MP4 path<input placeholder="Nhập đường dẫn đến thư mục hoặc tệp .mp4"
+          value={config.outputPath ?? ''} onChange={e=>{ setMessage(''); setConfig({...config,outputPath:e.target.value}) }}/></label>
+        <div className="export-actions">
+          <button onClick={()=>void run(chooseOutput)}>Chọn nơi lưu…</button>
+          <button disabled={!config.outputPath?.trim()} onClick={()=>void run(enqueue)}>Add to queue</button>
+        </div>
       </fieldset>}
       {message && <p role="alert">{message}</p>}
       <ul>{rows.map(row => <li key={row.id}>

@@ -3,7 +3,7 @@ use render_engine::media::FfmpegSidecar;
 use std::{
     fs,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
 };
@@ -92,9 +92,125 @@ impl Encoders {
         ))
     }
 }
-pub fn temporary_output(dest: &Path) -> Result<tempfile::TempPath, AppError> {
-    if dest.exists() {
-        return Err(error("output already exists"));
+pub(super) fn destination_error(err: std::io::Error) -> AppError {
+    use std::io::ErrorKind;
+    match err.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => AppError::new(
+            "export_permission",
+            "Không có quyền ghi vào thư mục này. Nhấn “Chọn nơi lưu” và chọn thư mục bạn có quyền ghi, ví dụ Videos.",
+        ),
+        ErrorKind::AlreadyExists => AppError::new(
+            "export_exists",
+            "Tệp đã tồn tại. Hãy chọn tên khác để không ghi đè.",
+        ),
+        ErrorKind::NotFound | ErrorKind::NotADirectory => AppError::new(
+            "export_directory",
+            "Không tìm thấy thư mục xuất. Nhấn “Chọn nơi lưu” để chọn thư mục khác.",
+        ),
+        _ => error(format!("Không thể lưu video: {err}")),
+    }
+}
+
+/// Probe the same directory and file type as the actual encoder. Do not reserve
+/// the user's filename or keep a temporary file around while a job is queued.
+pub fn preflight_output(dest: &Path) -> Result<(), AppError> {
+    temporary_output(dest)?.close().map_err(destination_error)
+}
+
+/// Resolve an explicitly entered file path or name a new MP4 in an existing
+/// directory. Never create a directory or use the desktop app's working dir.
+pub fn prepare_destination(path: &Path, project_title: &str) -> Result<PathBuf, AppError> {
+    if !path.is_absolute() {
+        return Err(AppError::validation(
+            "Nhấn “Chọn nơi lưu” hoặc nhập đường dẫn đầy đủ đến thư mục hay tệp .mp4.",
+        ));
+    }
+    let directory = match fs::metadata(path) {
+        Ok(info) => info.is_dir(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+        Err(err) => return Err(destination_error(err)),
+    };
+    if !directory {
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+        {
+            return Err(AppError::validation(
+                "Chọn một thư mục đã có hoặc nhập đường dẫn đến tệp có đuôi .mp4.",
+            ));
+        }
+        preflight_output(path)?;
+        return Ok(path.to_owned());
+    }
+
+    let stem = output_stem(project_title);
+    for number in 1..=1_000 {
+        let name = if number == 1 {
+            format!("{stem}.mp4")
+        } else {
+            format!("{stem} ({number}).mp4")
+        };
+        let candidate = path.join(name);
+        match preflight_output(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(err) if err.code == "export_exists" => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(AppError::new(
+        "export_exists",
+        "Không tìm được tên tệp chưa dùng. Nhấn “Chọn nơi lưu” để đặt tên cho video.",
+    ))
+}
+
+fn output_stem(title: &str) -> String {
+    // Keep the Unicode name recognizable without trusting it as a path.
+    let sanitized: String = title
+        .trim()
+        .chars()
+        .take(96)
+        .map(|c| {
+            if c.is_control() || "\\/:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let stem = sanitized.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let device = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            device.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        });
+    if stem.is_empty() || reserved {
+        "FC Studio".into()
+    } else {
+        stem.into()
+    }
+}
+
+pub(super) fn temporary_output(dest: &Path) -> Result<tempfile::TempPath, AppError> {
+    match fs::symlink_metadata(dest) {
+        Ok(_) => return Err(destination_error(std::io::ErrorKind::AlreadyExists.into())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(destination_error(err)),
+    }
+    if !dest
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+    {
+        return Err(AppError::validation("Tên tệp xuất phải có đuôi .mp4."));
     }
     let directory = dest
         .parent()
@@ -104,9 +220,10 @@ pub fn temporary_output(dest: &Path) -> Result<tempfile::TempPath, AppError> {
         .prefix(".fc-export-")
         .suffix(".mp4")
         .tempfile_in(directory)
-        .map_err(error)?
+        .map_err(destination_error)?
         .into_temp_path())
 }
+
 pub fn encode(
     encoders: &Encoders,
     codec: &str,
@@ -286,5 +403,79 @@ fn wait_child(
             return Ok(status);
         }
         std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn permission_error_offers_save_as_not_elevation() {
+        #[cfg(windows)]
+        let denied = Error::from_raw_os_error(5); // ERROR_ACCESS_DENIED
+        #[cfg(not(windows))]
+        let denied = Error::from(ErrorKind::PermissionDenied);
+        for err in [denied, Error::from(ErrorKind::ReadOnlyFilesystem)] {
+            let result = destination_error(err);
+            assert_eq!(result.code, "export_permission");
+            assert!(result.message.contains("Chọn nơi lưu"));
+        }
+    }
+
+    #[test]
+    fn destination_folder_uses_a_safe_title_and_a_unique_name() {
+        let root = tempfile::tempdir().unwrap();
+        let capture = root.path().join("Captures");
+        fs::create_dir(&capture).unwrap();
+        let title = "Nhạc: chill/đêm";
+        let dest = prepare_destination(&capture, title).unwrap();
+        assert_eq!(dest, capture.join("Nhạc_ chill_đêm.mp4"));
+        assert_eq!(capture.read_dir().unwrap().count(), 0);
+        fs::write(&dest, b"original").unwrap();
+        assert_eq!(
+            prepare_destination(&capture, title).unwrap(),
+            capture.join("Nhạc_ chill_đêm (2).mp4")
+        );
+        assert_eq!(
+            prepare_destination(&dest, title).unwrap_err().code,
+            "export_exists"
+        );
+        assert_eq!(fs::read(&dest).unwrap(), b"original");
+        assert_eq!(capture.read_dir().unwrap().count(), 1);
+        for invalid in ["", "...", "NUL", "COM¹.mp4", "Lpt3 "] {
+            assert_eq!(
+                prepare_destination(&capture, invalid).unwrap(),
+                capture.join("FC Studio.mp4")
+            );
+        }
+        let missing = root.path().join("does-not-exist");
+        assert!(prepare_destination(&missing, title).is_err());
+        assert!(!missing.exists());
+        assert!(prepare_destination(Path::new("relative.mp4"), title).is_err());
+    }
+
+    #[test]
+    fn destination_probe_preserves_existing_files_and_leaves_no_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("Bản nhạc.MP4");
+        preflight_output(&dest).unwrap();
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        assert!(preflight_output(dir.path()).is_err());
+        assert!(preflight_output(&dir.path().join("not-video.wav")).is_err());
+        assert_eq!(
+            preflight_output(&dir.path().join("missing/video.mp4"))
+                .unwrap_err()
+                .code,
+            "export_directory"
+        );
+
+        let rendering = temporary_output(&dest).unwrap();
+        fs::write(&dest, b"existing").unwrap();
+        assert_eq!(preflight_output(&dest).unwrap_err().code, "export_exists");
+        let race = rendering.persist_noclobber(&dest).unwrap_err();
+        assert_eq!(destination_error(race.error).code, "export_exists");
+        assert_eq!(fs::read(&dest).unwrap(), b"existing");
     }
 }

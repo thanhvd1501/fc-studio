@@ -1,0 +1,1 @@
+pnpm.cmd --dir apps/desktop run bundle:windows

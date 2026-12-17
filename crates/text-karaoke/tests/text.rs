@@ -160,6 +160,31 @@ fn whitespace_only_srt_separators_preserve_overlapping_cues() -> Result<(), proj
 
 #[cfg(windows)]
 #[test]
+fn windows_font_selection_shapes_vietnamese_in_the_selected_family() {
+    let mut fonts = FontSystem::new();
+    // These ship as regular/bold, not the 600 requested by a default project.
+    for family in ["Times New Roman", "Arial"] {
+        let material = TextMaterial {
+            font_family: family.into(),
+            ..TextMaterial::default()
+        };
+        let buffer = shape(&mut fonts, "Tiếng Việt Đường về", &material, 1920., 1080.);
+        let glyphs: Vec<_> = buffer.layout_runs().flat_map(|run| run.glyphs).collect();
+        assert!(!glyphs.is_empty());
+        for glyph in glyphs {
+            let face = fonts.db().face(glyph.font_id).expect("rendered face");
+            assert_ne!(glyph.glyph_id, 0);
+            assert!(
+                face.families.iter().any(|(name, _)| name == family),
+                "expected {family}, got {}",
+                face.post_script_name
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn imported_windows_font_uses_its_own_metadata() -> Result<(), project_schema::AppError> {
     let dir = std::path::PathBuf::from(
         std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into()),
@@ -174,5 +199,7 @@ fn imported_windows_font_uses_its_own_metadata() -> Result<(), project_schema::A
         assert!(entries.iter().all(|f| f.category == "Serif"));
     }
     assert!(text_karaoke::fonts::font_file_families(&dir.join("missing.otf")).is_err());
+    let fonts = text_karaoke::fonts::list_fonts(&["missing.otf".into()])?;
+    assert!(fonts.iter().any(|font| font.family == "Segoe UI"));
     Ok(())
 }

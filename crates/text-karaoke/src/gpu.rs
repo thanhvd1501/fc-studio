@@ -231,10 +231,10 @@ impl TextPass {
         }
         if doc.settings.font_files != self.loaded {
             let mut fonts = FontSystem::new();
-            for path in &doc.settings.font_files {
-                crate::fonts::import_font(&mut fonts, std::path::Path::new(path))?;
-            }
+            crate::fonts::load_project_fonts(fonts.db_mut(), &doc.settings.font_files);
             self.fonts = fonts;
+            // Font IDs are local to a database. Don't reuse bitmaps for old IDs.
+            self.coverage = CoverageBuilder::new(device);
             self.loaded.clone_from(&doc.settings.font_files);
             self.cached = None;
         }

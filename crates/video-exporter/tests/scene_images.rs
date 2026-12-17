@@ -1,6 +1,6 @@
 use project_schema::{CenterImage, CenterImageShape, Project, Resolution};
 use std::{error::Error, path::Path, process::Command, sync::atomic::AtomicBool};
-use video_exporter::{export, Encoders};
+use video_exporter::{export, preflight_output, Encoders};
 
 #[test]
 fn mp4_export_uses_both_built_in_scene_images() -> Result<(), Box<dyn Error>> {
@@ -12,6 +12,7 @@ fn mp4_export_uses_both_built_in_scene_images() -> Result<(), Box<dyn Error>> {
     project.quick_metadata.background_cover = true;
 
     let make = |project: Project, path: &Path| -> Result<Vec<u8>, Box<dyn Error>> {
+        preflight_output(path)?;
         let mut config = project.export_config.clone();
         config.resolution = Resolution::Hd720p;
         config.fps = 30;
@@ -27,7 +28,7 @@ fn mp4_export_uses_both_built_in_scene_images() -> Result<(), Box<dyn Error>> {
         assert_eq!(decoded.stdout.len(), 160 * 90 * 3);
         Ok(decoded.stdout)
     };
-    let before = make(project.clone(), &temp.path().join("background.mp4"))?;
+    let before = make(project.clone(), &temp.path().join("Ảnh nền.mp4"))?;
     project.quick_metadata.center_image = Some(CenterImage {
         source: "builtin-scene://neon-ridges.webp".into(),
         shape: CenterImageShape::Circle,

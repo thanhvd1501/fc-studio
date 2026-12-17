@@ -421,7 +421,7 @@ impl RenderGraph {
                         fx.atmosphere.map_or(0., |a| a as u32 as f32 + 1.),
                         if fx.stage_lights { 1. } else { 0. },
                     ],
-                    [params[3][2], 0., 0., 0.],
+                    [params[3][2], fx.wind, 0., 0.],
                     [fx.position[0], fx.position[1], fx.scale, fx.opacity],
                     // Actual tile shape from the background pass (0 if not loaded).
                     [plan.scene_pulse, fx.kick, params[3][0], target_aspect],

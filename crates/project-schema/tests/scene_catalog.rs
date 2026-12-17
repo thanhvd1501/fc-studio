@@ -25,6 +25,27 @@ struct Transition {
 }
 
 #[test]
+fn atmosphere_names_and_scene_indices_stay_compatible() -> Result<(), Box<dyn Error>> {
+    let masters: Vec<Master> =
+        serde_json::from_str(include_str!("../../../assets/presets/masters.json"))?;
+    let mut project = Project::default();
+    let mut scene = masters[0].scene.clone();
+    let names = [
+        "horizon", "aurora", "smoke", "gold", "prism", "dream",
+        "silkCurtain", "sunShafts", "lunarHalo", "lensBokeh", "nebula",
+        "waterCaustics", "velvetDunes", "anamorphicFlare",
+    ];
+    for (index, name) in names.into_iter().enumerate() {
+        let atmosphere: Atmosphere = serde_json::from_value(name.into())?;
+        assert_eq!(atmosphere as usize, index, "GPU mode mismatch: {name}");
+        scene.atmosphere = Some(atmosphere);
+        project.scene_fx = Some(scene.clone());
+        assert_eq!(Project::from_json(&project.to_json()?)?, project);
+    }
+    Ok(())
+}
+
+#[test]
 fn every_catalog_entry_round_trips_in_a_project() -> Result<(), Box<dyn Error>> {
     let moods: Vec<MoodPalette> =
         serde_json::from_str(include_str!("../../../assets/presets/moods.json"))?;
@@ -32,9 +53,12 @@ fn every_catalog_entry_round_trips_in_a_project() -> Result<(), Box<dyn Error>> 
         serde_json::from_str(include_str!("../../../assets/presets/masters.json"))?;
     let transitions: Vec<Transition> =
         serde_json::from_str(include_str!("../../../assets/presets/transitions.json"))?;
+    assert_eq!(moods.len(), 19);
     let mut names = HashSet::new();
+    let mut swatches = HashSet::new();
     for mood in &moods {
-        assert!(names.insert(&mood.name));
+        assert!(!mood.name.trim().is_empty() && names.insert(mood.name.as_str()));
+        assert!(swatches.insert((&mood.primary, &mood.secondary, &mood.accent)));
         for color in [
             &mood.background,
             &mood.primary,
@@ -77,17 +101,21 @@ fn every_catalog_entry_round_trips_in_a_project() -> Result<(), Box<dyn Error>> 
         ("celestial-islands", Visualizer::CelestialIslands),
     ]);
     let mut confirmed = 0;
-    let required_moods = HashSet::from(["Golden Hour", "Glacier", "Velvet Dusk", "Midnight Neon"]);
+    let originals = HashSet::from(["Golden Hour", "Glacier", "Velvet Dusk", "Midnight Neon"]);
+    assert!(originals.is_subset(&names));
     assert!(masters.len() >= 6 + new_masters.len());
     for m in masters {
         assert!(!m.name.is_empty() && ids.insert(m.scene.preset.clone()));
-        assert!(m.moods.iter().collect::<HashSet<_>>().len() >= 4);
+        assert_eq!(m.moods.len(), names.len(), "{}", m.name);
+        assert_eq!(
+            m.moods.iter().map(String::as_str).collect::<HashSet<_>>(),
+            names,
+            "{}",
+            m.name
+        );
+        assert!(originals.contains(m.moods[0].as_str()));
         if let Some(visualizer) = new_masters.get(m.scene.preset.as_str()) {
             assert_eq!(m.scene.visualizer, *visualizer);
-            assert_eq!(
-                m.moods.iter().map(String::as_str).collect::<HashSet<_>>(),
-                required_moods
-            );
             assert!(m.scene.kick > 0.0);
             assert!(m.scene.visualizer.uses_pulse());
             assert!((128..=144).contains(&m.scene.bars));

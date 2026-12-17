@@ -74,12 +74,17 @@ fn load_file(db: &mut fontdb::Database, path: &Path) -> Result<(), AppError> {
     }
     Ok(())
 }
+/// Keep working fonts usable when a project references a moved or invalid file.
+/// Explicit imports still validate strictly via font_file_families.
+pub(crate) fn load_project_fonts(db: &mut fontdb::Database, files: &[String]) {
+    for file in files {
+        let _ = load_file(db, Path::new(file));
+    }
+}
 pub fn list_fonts(files: &[String]) -> Result<Vec<FontEntry>, AppError> {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
-    for file in files {
-        load_file(&mut db, Path::new(file))?;
-    }
+    load_project_fonts(&mut db, files);
     Ok(families(&db))
 }
 pub fn font_file_families(path: &Path) -> Result<Vec<FontEntry>, AppError> {
@@ -90,6 +95,35 @@ pub fn font_file_families(path: &Path) -> Result<Vec<FontEntry>, AppError> {
 pub fn import_font(system: &mut FontSystem, path: &Path) -> Result<(), AppError> {
     load_file(system.db_mut(), path)
 }
+
+/// cosmic-text 0.12 checks the requested family only at an exact weight, style
+/// and stretch. Resolve those from the closest real face before shaping, or a
+/// request for semibold (600) can silently turn every family into Segoe UI.
+pub(crate) fn text_attrs<'a>(db: &fontdb::Database, material: &'a TextMaterial) -> Attrs<'a> {
+    let weight = Weight(material.weight);
+    for name in [
+        material.font_family.as_str(),
+        "Segoe UI",
+        "Arial",
+        "DejaVu Sans",
+    ] {
+        let family = Family::Name(name);
+        let query = fontdb::Query {
+            families: &[family],
+            weight,
+            ..Default::default()
+        };
+        if let Some(face) = db.query(&query).and_then(|id| db.face(id)) {
+            return Attrs::new()
+                .family(family)
+                .weight(face.weight)
+                .style(face.style)
+                .stretch(face.stretch);
+        }
+    }
+    Attrs::new().weight(weight)
+}
+
 pub fn shape(
     system: &mut FontSystem,
     text: &str,
@@ -100,14 +134,8 @@ pub fn shape(
     let size = material.font_size_px.clamp(8., 512.);
     let mut buffer = Buffer::new(system, Metrics::new(size, size * 1.5));
     buffer.set_size(system, Some(width), Some(height));
-    buffer.set_text(
-        system,
-        text,
-        Attrs::new()
-            .family(Family::Name(&material.font_family))
-            .weight(Weight(material.weight)),
-        Shaping::Advanced,
-    );
+    let attrs = text_attrs(system.db(), material);
+    buffer.set_text(system, text, attrs, Shaping::Advanced);
     buffer.shape_until_scroll(system, false);
     buffer
 }

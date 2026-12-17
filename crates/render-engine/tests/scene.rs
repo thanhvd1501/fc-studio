@@ -341,6 +341,23 @@ fn vietnamese_text_4k_preview_export_and_seek() -> TestResult {
         first,
         "seek/export changed deterministic glyph output"
     );
+    #[cfg(windows)]
+    {
+        // A missing font file from another machine must not blank the whole
+        // frame. Only the family changes between these two paused frames.
+        let mut changed = plan.clone();
+        changed.lyric_document.settings.font_files = vec!["missing-font-for-test.ttf".into()];
+        changed.lyric_document.text_material.font_family = "Times New Roman".into();
+        graph.render(&changed, &inputs, &view, None)?;
+        let serif = pixels()?;
+        changed.lyric_document.text_material.font_family = "Arial".into();
+        graph.render(&changed, &inputs, &view, None)?;
+        assert!(pixels()? != serif, "selecting a different font had no effect");
+        changed.lyric_document.text_material.font_family = "Times New Roman".into();
+        graph.render_hdr(&changed, &inputs)?;
+        graph.render(&changed, &inputs, &view, None)?;
+        assert!(pixels()? == serif, "font switching left stale glyphs");
+    }
     graph.render(&plan_frame(&project, 180, None)?, &inputs, &view, None)?;
     assert_eq!(pixels()?, empty, "cue end must be exclusive");
     for preset in 2..=7 {
@@ -567,6 +584,12 @@ fn pulse_visualizers_render_distinct_audio_reactive_frames_on_gpu() -> TestResul
     }
     let mut reversed = accents.clone();
     reversed.frames[12].bands.reverse();
+    // A deliberately severe treble/bass mismatch at the angular wrap. This
+    // exercises the renderer rather than comparing two Rust approximations.
+    let mut seam_audio = only_spectrum.clone();
+    for (i, band) in seam_audio.frames[12].bands.iter_mut().enumerate() {
+        *band = if i >= 224 { 1.0 } else { 0.0 };
+    }
     let chords = register_change()?;
     let existing = [
         EcgRing, EcgLine, RadialSpikes, DualMirrorWave, OrbitPulseRing, NeonCrown, PrismHud,
@@ -585,6 +608,38 @@ fn pulse_visualizers_render_distinct_audio_reactive_frames_on_gpu() -> TestResul
         hidden.scene_fx = None;
         let background = render(&hidden, 12, Some(&audio))?;
         assert_eq!(invisible, background, "{style:?} ignored opacity");
+        if matches!(style, FrostLotus | RadialBars) {
+            let mut closed = p.clone();
+            let fx = closed.scene_fx.as_mut().unwrap();
+            fx.kick = 0.0;
+            // Match the preview's near-unit scale and leave the playhead,
+            // camera and atmosphere out of this pixel comparison.
+            fx.scale = 0.98;
+            let scene = render(&closed, 12, Some(&seam_audio))?;
+            let clear = render(&hidden, 12, Some(&seam_audio))?;
+            let outer = |y: u32| {
+                (width / 4..width / 2)
+                    .find(|x| {
+                        let index = ((y * width + x) * 4) as usize;
+                        scene[index..index + 3].iter().zip(&clear[index..index + 3])
+                            .any(|(lit, base)| lit.saturating_sub(*base) > 90)
+                    })
+            };
+            for offset in 0..2 {
+                let above = outer(height / 2 - 1 - offset);
+                let below = outer(height / 2 + offset);
+                assert!(
+                    above.zip(below).is_some_and(|(a, b)| a.abs_diff(b) <= 3),
+                    "{style:?} has open or misaligned edges at 9 o'clock: {above:?} vs. {below:?}",
+                );
+            }
+            if style == FrostLotus {
+                assert!(
+                    (height / 2 - 18..=height / 2 + 18).all(|y| outer(y).is_some()),
+                    "FrostLotus outline has a hole along the left petal",
+                );
+            }
+        }
         if matches!(style, EcgLine | EcgRing) {
             let mut measure = |signal| -> Result<[f32; 4], Box<dyn Error>> {
                 let image = render(&p, 12, signal)?;
@@ -670,6 +725,58 @@ fn pulse_visualizers_render_distinct_audio_reactive_frames_on_gpu() -> TestResul
     assert_eq!(lit, render(&stage, 12, Some(&audio))?, "beams drifted after seek");
     let middle = ((height / 2 * width + width / 2) * 4) as usize;
     assert_eq!(&on[middle..middle+4], &off[middle..middle+4], "light crossed the title");
+
+    // Use a static, dark plate and no other FX, so every changed pixel is air.
+    use project_schema::Atmosphere::*;
+    let modes = [
+        SilkCurtain, SunShafts, LunarHalo, LensBokeh, Nebula, WaterCaustics,
+        VelvetDunes, AnamorphicFlare,
+    ];
+    let mut air = stage.clone();
+    air.scene_fx.as_mut().unwrap().stage_lights = false;
+    air.mood_palette.background = "#080d19".into();
+    air.mood_palette.secondary = "#975cff".into();
+    air.mood_palette.primary = "#23edda".into();
+    air.mood_palette.glow = "#23edda".into();
+    air.mood_palette.accent = "#ff4caa".into();
+    let clear = render(&air, 65, None)?;
+    let mut atmospheres = Vec::new();
+    for mode in modes {
+        air.scene_fx.as_mut().unwrap().atmosphere = Some(mode);
+        let shot = render(&air, 65, None)?;
+        let changed = shot.chunks_exact(4).zip(clear.chunks_exact(4))
+            .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > 5))
+            .count();
+        eprintln!("Atmosphere {mode:?}: {changed} visible pixels");
+        assert!(changed > 180, "{mode:?} too faint");
+        assert!(atmospheres.iter().all(|frame| frame != &shot), "{mode:?} duplicated another mode");
+        assert_eq!(&shot[middle..middle+4], &clear[middle..middle+4], "{mode:?} covered title");
+        assert!(shot != render(&air, 15, None)?, "{mode:?} is static");
+        let mut windy = air.clone();
+        windy.scene_fx.as_mut().unwrap().wind = 1.;
+        assert!(shot != render(&windy, 65, None)?, "{mode:?} ignored wind");
+        let mut warm = air.clone();
+        warm.mood_palette.primary = "#ffc46b".into();
+        warm.mood_palette.glow = "#ffb857".into();
+        warm.mood_palette.accent = "#fff0a6".into();
+        assert!(shot != render(&warm, 65, None)?, "{mode:?} ignored mood");
+        assert!(shot == render(&air, 65, None)?, "{mode:?} drifted on seek");
+        atmospheres.push(shot);
+    }
+    if let Some(path) = std::env::var_os("FC_ATMOSPHERE_CAPTURE") {
+        let mut sheet = image::RgbaImage::new(width * 2, height * 4);
+        for (index, data) in atmospheres.into_iter().enumerate() {
+            let frame = image::RgbaImage::from_raw(width, height, data).ok_or("bad frame")?;
+            let left = i64::from(width) * (index as i64 % 2);
+            let top = i64::from(height) * (index as i64 / 2);
+            image::imageops::replace(&mut sheet, &frame, left, top);
+        }
+        sheet.save(path)?;
+    }
+    for mode in modes {
+        air.scene_fx.as_mut().unwrap().atmosphere = Some(mode);
+        graph.render_hdr(&plan_frame(&air, 65, None)?, &inputs)?;
+    }
     for style in [NeonCrown, PrismHud].into_iter().chain(RHYTHM_VISUALIZERS) {
         let mut p = pulse_project(style);
         p.scene_fx.as_mut().unwrap().stage_lights = true;

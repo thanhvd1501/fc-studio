@@ -160,6 +160,7 @@ impl CoverageBuilder {
         let mut stack_height = 0.;
         let left = width as f32 * 0.05;
         let limit = device.limits().max_texture_dimension_2d;
+        let attrs = crate::fonts::text_attrs(fonts.db(), &doc.text_material);
         for (index, line) in lines.iter().enumerate() {
             let mut material = doc.text_material.clone();
             material.font_size_px *= width.min(height) as f32 / 1080.;
@@ -168,14 +169,7 @@ impl CoverageBuilder {
                 glyphon::Metrics::new(material.font_size_px, material.font_size_px * 1.5),
             );
             buffer.set_size(fonts, Some(width as f32 * 0.9), Some(height as f32));
-            buffer.set_text(
-                fonts,
-                &line.text,
-                glyphon::Attrs::new()
-                    .family(glyphon::Family::Name(&material.font_family))
-                    .weight(glyphon::Weight(material.weight)),
-                glyphon::Shaping::Advanced,
-            );
+            buffer.set_text(fonts, &line.text, attrs, glyphon::Shaping::Advanced);
             let (alignment, _) = line_position(layout, height as f32, 0.);
             for paragraph in &mut buffer.lines {
                 paragraph.set_align(Some(alignment));

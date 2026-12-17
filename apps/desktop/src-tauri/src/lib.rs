@@ -4,6 +4,9 @@ mod text;
 mod exports;
 mod file_picker;
 mod renderer;
+mod preview_status;
+#[cfg(windows)]
+mod window_chrome;
 #[cfg(windows)]
 mod preview_media;
 
@@ -42,6 +45,7 @@ pub fn run() {
         .manage(exports::RenderQueue::new())
         .manage(inspector::Journal::default())
         .manage(ViewportStore::default())
+        .manage(preview_status::PreviewStatus::default())
         .manage(editor::EditorState::default())
         .manage(editor::MicState::default())
         .invoke_handler(specta.invoke_handler())
@@ -55,6 +59,7 @@ pub fn run() {
                     )
                 })?;
                 let hwnd = window.hwnd()?.0 as isize;
+                window_chrome::apply(hwnd as windows_sys::Win32::Foundation::HWND);
                 let viewport = app.state::<ViewportStore>().inner().clone();
                 let app_handle = app.handle().clone();
                 let renderer_stop = Arc::new(AtomicBool::new(false));
@@ -97,8 +102,11 @@ fn binding_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             set_viewport_rect,
+            preview_status::watch_preview,
             file_picker::choose_scene_image,
             file_picker::choose_audio_file,
+            file_picker::choose_font_file,
+            file_picker::choose_export_file,
             text::text_fonts,
             text::text_import_font,
             text::text_parse,

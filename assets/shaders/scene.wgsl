@@ -29,7 +29,15 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         default: {light = vec3<f32>(0.0);}
     }
     var color = textureSampleLevel(source_texture, linear_sampler, in.uv, 0.0).rgb + light * params.transform.w;
-    if params.options.z > 0.0 {color += atmosphere(center, u32(params.options.z));}
+    let air = u32(params.options.z);
+    if air >= 7u {
+        // Keep bright media, spectrum lines and the optional center artwork clear.
+        let peak = max(color.r, max(color.g, color.b));
+        let room = (1.0 - smoothstep(0.10, 0.96, peak)) * tile_clearance(center);
+        color += modern_atmosphere(center, air) * room;
+    } else if air > 0u {
+        color += atmosphere(center, air);
+    }
     // These stages aim their own lights from landmarks in the artwork.
     let aimed = params.options.x == 22.0 || params.options.x == 23.0 || params.options.x == 25.0;
     if params.options.w > 0.0 && !aimed {color += stage_lights(center) * tile_clearance(center);}
