@@ -19,6 +19,7 @@ pub struct Session {
     pub analysis: Option<audio_engine::AudioFrameTable>,
     effects: Option<PreviewEffects>,
     pub samples: std::sync::Arc<Vec<f32>>,
+    pub loaded_source: Option<String>,
     pub position: u32,
     pub playing: bool,
     pub tick: Instant,
@@ -37,6 +38,7 @@ impl Default for EditorState {
             analysis: None,
             effects: None,
             samples: Default::default(),
+            loaded_source: None,
             position: 0,
             playing: false,
             tick: Instant::now(),
@@ -215,6 +217,7 @@ pub fn editor_update(project: Project, state: State<'_, EditorState>) -> Result<
         s.audio = None;
         s.audio_settings = None;
         s.samples = Default::default();
+        s.loaded_source = None;
         s.peaks.clear();
         s.analysis = None;
         s.effects = None;
@@ -244,6 +247,7 @@ pub async fn editor_audio(
     source: String,
     state: State<'_, EditorState>,
 ) -> Result<(u32, bool, Vec<(f32, f32)>), AppError> {
+    let requested_source = source.clone();
     let track = tauri::async_runtime::spawn_blocking(move || {
         if source.starts_with("https://") || source.starts_with("http://") {
             audio_engine::load_url(&source)
@@ -304,6 +308,7 @@ pub async fn editor_audio(
     s.audio = Some(clock);
     s.effects = Some(effects);
     s.samples = stored_samples;
+    s.loaded_source = Some(requested_source);
     s.position = 0;
     s.playing = false;
 

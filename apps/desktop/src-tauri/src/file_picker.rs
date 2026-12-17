@@ -7,6 +7,7 @@ enum MediaKind {
     Audio,
     Font,
     Export,
+    Remix,
 }
 
 impl MediaKind {
@@ -17,6 +18,7 @@ impl MediaKind {
             Self::Audio => "audio_dialog",
             Self::Font => "font_dialog",
             Self::Export => "export_dialog",
+            Self::Remix => "remix_dialog",
         };
         AppError::new(code, message.into())
     }
@@ -36,6 +38,8 @@ impl MediaKind {
             (Self::Audio, "mp3" | "wav" | "wave" | "flac" | "ogg") => Ok(()),
             (Self::Font, "ttf" | "otf") => Ok(()),
             (Self::Export, "mp4") => Ok(()),
+            (Self::Remix, "wav") => Ok(()),
+            (Self::Remix, _) => Err(AppError::validation("Tên bản remix phải có đuôi .wav.")),
             (Self::Image, _) => Err(AppError::validation("Choose a PNG, JPEG or WebP image")),
             (Self::Audio, _) => Err(AppError::validation("Chọn tệp MP3, WAV, FLAC hoặc OGG")),
             (Self::Font, _) => Err(AppError::validation("Chọn phông chữ TTF hoặc OTF")),
@@ -108,14 +112,24 @@ pub async fn choose_export_file(
     choose_file(window, MediaKind::Export, Some(current_path)).await
 }
 
+pub(crate) async fn choose_remix(
+    window: tauri::WebviewWindow,
+    suggested_name: String,
+) -> Result<Option<String>, AppError> {
+    choose_file(window, MediaKind::Remix, Some(suggested_name)).await
+}
+
 #[cfg(any(windows, test))]
-fn suggested_filename(current_path: &str) -> &str {
+fn suggested_filename(current_path: &str, kind: MediaKind) -> &str {
     std::path::Path::new(current_path)
         .file_name()
         .and_then(|s| s.to_str())
         .filter(|s| !s.contains(['\0', ':', '"', '<', '>', '|', '?', '*']))
-        .filter(|s| MediaKind::Export.validate(s).is_ok())
-        .unwrap_or("FC Studio.mp4")
+        .filter(|s| kind.validate(s).is_ok())
+        .unwrap_or(match kind {
+            MediaKind::Remix => "FC Studio Remix.wav",
+            _ => "FC Studio.mp4",
+        })
 }
 
 async fn choose_file(
@@ -129,7 +143,10 @@ async fn choose_file(
         let suggestion = current_path.map(|path| {
             let dirs = window.path();
             [
-                dirs.video_dir(),
+                match kind {
+                    MediaKind::Remix => dirs.audio_dir(),
+                    _ => dirs.video_dir(),
+                },
                 dirs.download_dir(),
                 dirs.document_dir(),
                 dirs.home_dir(),
@@ -138,7 +155,7 @@ async fn choose_file(
             .flatten()
             .find(|p| p.is_dir())
             .unwrap_or_default()
-            .join(suggested_filename(&path))
+            .join(suggested_filename(&path, kind))
         });
         let (result, mut receiver) = tauri::async_runtime::channel(1);
         let owner = window.clone();
@@ -190,6 +207,10 @@ fn open_file_dialog(
         ),
         MediaKind::Font => ("Phông chữ (TTF, OTF)\0*.ttf;*.otf\0\0", "Chọn phông chữ\0"),
         MediaKind::Export => ("Video MP4\0*.mp4\0\0", "Chọn nơi lưu video\0"),
+        MediaKind::Remix => (
+            "Âm thanh WAV 24-bit\0*.wav\0\0",
+            "Lưu bản remix mới (không ghi đè)\0",
+        ),
     };
     let filter: Vec<u16> = filter.encode_utf16().collect();
     let title: Vec<u16> = title.encode_utf16().collect();
@@ -210,10 +231,13 @@ fn open_file_dialog(
     request.nMaxFile = path.len() as u32;
     request.lpstrTitle = title.as_ptr();
     request.Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-    let selected = if matches!(kind, MediaKind::Export) {
+    let selected = if matches!(kind, MediaKind::Export | MediaKind::Remix) {
         // The exporter probes a unique sibling, never the selected filename.
         request.Flags |= OFN_NOTESTFILECREATE;
-        request.lpstrDefExt = windows_sys::w!("mp4");
+        request.lpstrDefExt = match kind {
+            MediaKind::Remix => windows_sys::w!("wav"),
+            _ => windows_sys::w!("mp4"),
+        };
         unsafe { GetSaveFileNameW(&mut request) }
     } else {
         request.Flags |= OFN_FILEMUSTEXIST;
@@ -241,11 +265,25 @@ mod tests {
     #[test]
     fn save_dialog_reuses_only_an_mp4_filename() {
         assert_eq!(
-            super::suggested_filename("protected/folder/Bài hát.MP4"),
+            super::suggested_filename("protected/folder/Bài hát.MP4", MediaKind::Export),
             "Bài hát.MP4"
         );
         for input in ["", "folder", "a.mp4.exe", "foo\0bar.mp4"] {
-            assert_eq!(super::suggested_filename(input), "FC Studio.mp4");
+            assert_eq!(super::suggested_filename(input, MediaKind::Export), "FC Studio.mp4");
+        }
+    }
+
+    #[test]
+    fn remix_dialog_reuses_only_a_wav_filename() {
+        assert_eq!(
+            super::suggested_filename("folder/Nhạc sàn.WAV", MediaKind::Remix),
+            "Nhạc sàn.WAV"
+        );
+        for input in ["", "file.mp4", "track.wav.exe", "a:b?.wav"] {
+            assert_eq!(
+                super::suggested_filename(input, MediaKind::Remix),
+                "FC Studio Remix.wav"
+            );
         }
     }
 

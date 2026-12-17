@@ -74,7 +74,7 @@ export function AudioLibrary({showDj}: {showDj: boolean}) {
         if (e.currentTarget.files?.length) setMessage('Mở FC Studio trên Windows để nhập âm thanh vào dự án.')
         e.currentTarget.value=''
       }}/>}
-    {showDj && <DjStudio/>}
+    <DjStudio visible={showDj}/>
     <form className="audio-source" onSubmit={e=>{
       e.preventDefault()
       if (!picking) void load(source.trim())

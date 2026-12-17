@@ -191,6 +191,14 @@ Thu âm bằng **Mic** cần thiết bị input mặc định và quyền microp
 
 ## 7. Build và phát hành bản Windows x64
 
+| Mục đích | Lệnh từ gốc repo |
+|---|---|
+| Kiểm tra Rust và TypeScript, không đóng gói | `pnpm run check` |
+| Build thử với frontend nhúng, không tạo bộ cài | `pnpm run build:dev` |
+| Release tối ưu, tạo cả EXE và MSI | `pnpm run release:windows` |
+
+Hai lệnh build tự sinh lại bindings và cần FFmpeg/ffprobe trên `PATH`. Nếu chỉ sửa giao diện, dùng Vite như mục 5. Xem [số đo, cách so sánh cache và lưu ý về build](docs/build-performance.md).
+
 ### Tự động trên GitHub
 
 Mỗi lần push lên `main`, [workflow Windows release](.github/workflows/release-windows.yml) tự build hai bộ cài và đăng lên [GitHub Releases](https://github.com/thanhvd1501/fc-studio/releases/latest). Không cần tạo tag thủ công. Khi có nhiều lần push liên tiếp, chỉ bản còn ở đầu nhánh `main` mới được phát hành.
@@ -205,20 +213,19 @@ Sau khi cài dependencies ở mục 4, đảm bảo `ffmpeg.exe` và `ffprobe.ex
 
 ```powershell
 $env:Path = "$PWD\.tools\ffmpeg;$env:Path"
-cargo run --locked --release -p desktop --bin export-bindings
-pnpm --dir apps/desktop run bundle:windows
+pnpm run release:windows
 ```
 
-Lệnh Cargo cập nhật kiểu TypeScript từ Rust trước khi build. Script tiếp theo chuẩn bị các thư viện native, build frontend và đóng gói bằng Tauri. Kết quả nằm tại `target/release/bundle/nsis/` (EXE) và `target/release/bundle/msi/` (MSI).
+Lệnh trên cập nhật kiểu TypeScript từ Rust, chuẩn bị thư viện native, build frontend, biên dịch ứng dụng ở profile release rồi đóng gói bằng Tauri. Kết quả nằm tại `target/release/bundle/nsis/` (EXE) và `target/release/bundle/msi/` (MSI). Chạy local không đăng bản phát hành lên GitHub.
 
 ### Chỉ build binary để chạy thử
 
-Sinh lại bindings, build frontend, sau đó build binary Rust với Tauri custom protocol để nhúng frontend đã build:
+Dùng `pnpm run build:dev` để tạo `target/debug/desktop.exe`. Nếu cần đúng binary **release** (không tạo bộ cài), chạy lần lượt ba bước dưới đây và dừng nếu có lỗi:
 
 ```powershell
-cargo run --locked --release -p desktop --bin export-bindings
-pnpm --dir apps/desktop build
-cargo build --release -p desktop --bin desktop --features tauri/custom-protocol
+pnpm --dir apps/desktop run bindings:release
+pnpm --dir apps/desktop run bundle:prepare
+pnpm --dir apps/desktop run bundle:compile
 ```
 
 Kết quả:

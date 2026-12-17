@@ -1,10 +1,12 @@
-import { useRef, useState } from 'react'
 import { Icon } from './EditorUI'
+import { DjRange } from './DjRange'
+import { DjRemix } from './DjRemix'
 import { useEditor } from './stores/editor'
 import type { AudioSettings_Serialize } from './types/bindings'
 import './dj-studio.css'
 
 type Dj = NonNullable<AudioSettings_Serialize['dj']>
+type DjControls = NonNullable<Dj['controls']>
 type Flavor = { id: Dj['style']; name: string; intensity: number; description: string }
 
 const club: Flavor = {
@@ -23,57 +25,54 @@ const flavors: readonly Flavor[] = [
     description: 'Làm dịu dải cao, thêm tiếng vọng nhẹ cho chất nhạc ấm.' },
 ]
 
-function setDj(next: Dj) {
+const standard: DjControls = { bass: 100, drive: 100, pump: 100, echo: 100, levelMatch: false }
+const knobs = [
+  ['bass', 'Bass', 'Độ dày và lực dải trầm.'],
+  ['drive', 'Drive', 'Tăng độ gằn và hài âm.'],
+  ['pump', 'Pump', 'Độ nhún của âm lượng theo kick và bass.'],
+  ['echo', 'Echo', 'Mức tiếng vọng stereo ngắn.'],
+] as const
+
+function setDj(change: (current: Dj) => Dj) {
   const { project, edit } = useEditor.getState()
   const saved = project?.audioSettings.dj
+  const next = change(saved ?? { enabled: false, style: club.id, intensity: club.intensity })
   if (!project || (saved && saved.enabled === next.enabled &&
-      saved.style === next.style && saved.intensity === next.intensity)) return
+      saved.style === next.style && saved.intensity === next.intensity &&
+      saved.controls === next.controls)) return
   edit(p => { p.audioSettings.dj = next })
 }
 
-function Intensity({ dj }: { dj: Dj }) {
-  // Keep the UI responsive without queuing an analysis pass or journal entry for
-  // every pixel. A complete drag or key repeat is a single undoable edit.
-  const [draft, setDraft] = useState<number | null>(null)
-  const active = useRef(false)
-  const intensity = draft ?? dj.intensity
-  function finish(value: number) {
-    if (!active.current) return
-    active.current = false
-    setDraft(null)
-    if (dj.enabled && dj.intensity !== value) setDj({ ...dj, intensity: value })
-  }
-  function cancel() {
-    active.current = false
-    setDraft(null)
-  }
-
-  return <label className="dj-intensity">
-    <span>Cường độ</span><strong>{intensity}%</strong>
-    <input type="range" min={0} max={100} step={1} value={intensity} disabled={!dj.enabled}
-      aria-label="Cường độ DJ" aria-valuetext={intensity + '%'}
-      onPointerDown={e => {
-        if (e.button !== 0) return
-        active.current = true
-        e.currentTarget.setPointerCapture(e.pointerId)
-      }}
-      onKeyDown={e => {
-        if (e.key === 'Escape') cancel()
-        else if (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key)) active.current = true
-      }}
-      onChange={e => {
-        const value = e.currentTarget.valueAsNumber
-        if (active.current) setDraft(value)
-        else setDj({ ...dj, intensity: value })
-      }}
-      onPointerUp={e => finish(e.currentTarget.valueAsNumber)}
-      onPointerCancel={cancel} onLostPointerCapture={cancel}
-      onKeyUp={e => finish(e.currentTarget.valueAsNumber)}
-      onBlur={e => finish(e.currentTarget.valueAsNumber)}/>
-  </label>
+function DjAdvanced({ dj, available }: { dj: Dj; available: boolean }) {
+  const controls = { ...standard, ...dj.controls }
+  const changed = knobs.some(([key]) => controls[key] !== standard[key]) || controls.levelMatch
+  const update = (patch: Partial<DjControls>) =>
+    setDj(current => ({ ...current, controls: { ...standard, ...current.controls, ...patch } }))
+  return <details className="dj-details">
+    <summary>Điều khiển nâng cao{changed && <span className="dj-detail-badge">Đã chỉnh</span>}</summary>
+    <div className="dj-details-body">
+      <p className="dj-note">100% là mức của mẫu đang chọn. Khi đổi mẫu, các tỷ lệ này được giữ lại.</p>
+      <div className="dj-knobs">
+        {knobs.map(([key, label, title]) => <DjRange key={key} label={label} value={controls[key]}
+          max={200} disabled={!available || !dj.enabled} title={title}
+          onCommit={value => update({ [key]: value })}/>)}
+      </div>
+      <label className="dj-checkbox" title="Chỉ hạ mức bản DJ khi cần, không khuếch đại âm thanh.">
+        <input type="checkbox" checked={controls.levelMatch} disabled={!available || !dj.enabled}
+          onChange={e => update({ levelMatch: e.currentTarget.checked })}/>
+        <span>Cân mức A/B<small>Chỉ giảm âm lượng bản DJ để dễ so sánh.</small></span>
+      </label>
+      <button type="button" disabled={!available || !changed}
+        onClick={() => setDj(current => {
+          const reset = { ...current }
+          delete reset.controls
+          return reset
+        })}>Đặt lại điều khiển nâng cao</button>
+    </div>
+  </details>
 }
 
-export function DjStudio() {
+export function DjStudio({ visible }: { visible: boolean }) {
   const settings = useEditor(s => s.project?.audioSettings)
   const preview = useEditor(s => s.djPreview)
   const saved = settings?.dj
@@ -90,26 +89,29 @@ export function DjStudio() {
     : status === 'ready' ? 'DJ đã sẵn sàng. Giữ nguyên tốc độ khi nghe và xuất video.'
     : 'Giữ nguyên tốc độ khi nghe và xuất video.'
 
-  return <section className="dj-studio" aria-labelledby="dj-title"
+  return <section className="dj-studio" aria-labelledby="dj-title" hidden={!visible}
     onKeyDown={e => { if (e.code === 'Space') e.stopPropagation() }}>
     <div className="dj-header">
       <h3 id="dj-title"><Icon name="sliders" size={15}/>DJ / Nhạc sàn</h3>
       <button type="button" aria-label="Bật DJ" aria-pressed={dj.enabled} disabled={!settings}
         title="Bật hoặc tạm tắt DJ để so sánh, không đổi cài đặt EQ"
-        onClick={() => setDj({ ...dj, enabled: !dj.enabled })}>
+        onClick={() => setDj(current => ({ ...current, enabled: !current.enabled }))}>
         <i aria-hidden="true"/>{dj.enabled ? 'Đang bật' : 'Đang tắt'}
       </button>
     </div>
     <div className="dj-flavors" role="group" aria-label="Phong cách DJ">
       {flavors.map(flavor => <button type="button" key={flavor.id} disabled={!settings}
         aria-pressed={saved?.style === flavor.id} title={flavor.description}
-        onClick={() => setDj({ enabled: true, style: flavor.id,
-          intensity: saved?.style === flavor.id ? saved.intensity : flavor.intensity })}>
+        onClick={() => setDj(current => ({ ...current, enabled: true, style: flavor.id,
+          intensity: saved?.style === flavor.id ? current.intensity : flavor.intensity }))}>
         {flavor.name}
       </button>)}
     </div>
     <p className="dj-description">{saved ? selected.description : 'Chọn phong cách để bật hiệu ứng cho bài nhạc.'}</p>
-    <Intensity key={dj.style} dj={dj}/>
+    <DjRange key={dj.style} label="Cường độ" name="Cường độ DJ" value={dj.intensity}
+      disabled={!dj.enabled} onCommit={value => setDj(current => ({ ...current, intensity: value }))}/>
     <p className="dj-note" data-status={status} aria-live="polite">{message}</p>
+    <DjAdvanced dj={dj} available={!!settings}/>
+    <DjRemix visible={visible}/>
   </section>
 }

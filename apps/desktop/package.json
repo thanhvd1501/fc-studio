@@ -9,8 +9,11 @@
     "typecheck": "tsc --noEmit",
     "test:timeline": "playwright test",
     "bundle:prepare": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./prepare-windows.ps1",
-    "bundle:check": "pnpm bundle:prepare && tauri build --debug --no-bundle --config src-tauri/release.json",
-    "bundle:windows": "pnpm bundle:prepare && tauri build --config src-tauri/release.json"
+    "bundle:check": "pnpm bundle:prepare && tauri build --debug --no-bundle --config src-tauri/release.json -- --locked",
+    "bindings:release": "cargo --config profile.release.package.desktop.opt-level=0 run --locked --release --timings -p desktop --bin export-bindings",
+    "bundle:compile": "tauri build --no-bundle --config src-tauri/release.json -- --locked --timings",
+    "bundle:package": "tauri bundle --config src-tauri/release.json",
+    "bundle:windows": "pnpm bindings:release && pnpm bundle:prepare && pnpm bundle:compile && pnpm bundle:package"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.0",

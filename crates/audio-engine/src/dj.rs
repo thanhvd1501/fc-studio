@@ -1,6 +1,6 @@
 //! Sample-clock-preserving club processing shared by device preview and MP4.
 use crate::{filters::EqChain, AudioBuffer, AudioFrameTable, CHANNELS, SAMPLE_RATE};
-use project_schema::{AppError, AudioSettings, DjStyle, EqApplicationMode};
+use project_schema::{AppError, AudioSettings, DjSettings, DjStyle, EqApplicationMode};
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -122,15 +122,61 @@ pub fn prepare(
     let Some(dj) = settings.active_dj() else {
         return Ok(None);
     };
-    if dj.intensity > 100 || samples.len() % CHANNELS != 0 || !settings.master_gain_db.is_finite() {
+    let processed = AudioBuffer {
+        samples: wet_pcm(samples, settings, dj, &cancelled)?,
+    };
+    let spectrum = if settings.eq_enabled && settings.eq_mode == EqApplicationMode::Track {
+        AudioFrameTable::filtered_samples(processed.samples(), settings)?
+    } else {
+        None
+    };
+    let spectrum = match spectrum {
+        Some(spectrum) => spectrum,
+        None => AudioFrameTable::compute(&processed)?,
+    };
+    check_cancel(&cancelled)?;
+    Ok(Some(DjMix {
+        samples: processed.into_samples(),
+        spectrum: Arc::new(spectrum),
+    }))
+}
+
+fn mixing_gain(samples: &[f32], settings: &AudioSettings) -> Result<f32, AppError> {
+    if samples.len() % CHANNELS != 0 || !settings.master_gain_db.is_finite() {
+        return Err(AppError::validation("Invalid gain or stereo PCM"));
+    }
+    Ok(output_gain(settings.master_gain_db))
+}
+
+pub(crate) fn output_gain(db: f32) -> f32 {
+    if db.is_finite() {
+        10.0_f32.powf(db.clamp(-120.0, 30.0) / 20.0)
+    } else {
+        1.0
+    }
+}
+
+fn wet_pcm(
+    samples: &[f32],
+    settings: &AudioSettings,
+    dj: DjSettings,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Vec<f32>, AppError> {
+    let knobs = dj.controls.unwrap_or_default();
+    if dj.intensity > 100 || !knobs.valid() {
         return Err(AppError::validation(
-            "Invalid DJ intensity, gain or stereo PCM",
+            "Invalid DJ intensity or effect amount",
         ));
     }
-    check_cancel(&cancelled)?;
-    let p = profile(dj.style);
+    let master = mixing_gain(samples, settings)?;
+    check_cancel(cancelled)?;
+    let mut p = profile(dj.style);
+    let ratio = |value| f32::from(value) / 100.0;
+    p.bass *= ratio(knobs.bass);
+    p.drive *= ratio(knobs.drive);
+    p.pump = (p.pump * ratio(knobs.pump)).min(0.95);
+    p.echo *= ratio(knobs.echo);
     let amount = dj.intensity as f32 / 100.0;
-    let master = 10.0_f32.powf(settings.master_gain_db.clamp(-120.0, 30.0) / 20.0);
     let left = EqChain::from_settings(settings, SAMPLE_RATE as f32)
         .map_err(|e| AppError::new("audio_eq", e))?;
     let mut eq = [left.clone(), left];
@@ -150,6 +196,7 @@ pub fn prepare(
     let mut mids = [0.0; 2];
     let (mut fast, mut slow, mut duck, mut level) = (0.0, 0.0, 0.0, 0.0);
     let mut limiter_gain = 1.0_f32;
+    let (mut dry_power, mut wet_power) = (0.0_f64, 0.0_f64);
     let mut wet = Vec::with_capacity(samples.len());
 
     for (i, frame) in samples.chunks_exact(CHANNELS).enumerate() {
@@ -214,26 +261,74 @@ pub fn prepare(
             1.0
         };
         limiter_gain = required.min(limiter_gain + (1.0 - limiter_gain) * limiter_release);
-        for value in result {
-            wet.push((value * limiter_gain).clamp(-DJ_PEAK_CEILING, DJ_PEAK_CEILING));
+        for (dry, value) in input.into_iter().zip(result) {
+            let limited = (value * limiter_gain).clamp(-DJ_PEAK_CEILING, DJ_PEAK_CEILING);
+            if knobs.level_match {
+                dry_power += f64::from(dry).powi(2);
+                wet_power += f64::from(limited).powi(2);
+            }
+            wet.push(limited);
+        }
+    }
+    // Whole-clip RMS matching only turns wet playback DOWN; the limiter's
+    // sample ceiling still holds. Never add makeup gain to a quiet source.
+    if knobs.level_match && wet_power > dry_power && wet_power.is_finite() {
+        let gain = (dry_power / wet_power).sqrt() as f32;
+        for value in &mut wet {
+            *value *= gain;
+        }
+    }
+    check_cancel(cancelled)?;
+    Ok(wet)
+}
+
+/// Transfer a tempo-adjusted PCM asset into a new independent remix file.
+/// Apply audio-routed EQ, master gain and current DJ controls once; ignore
+/// Track EQ (it belongs to the original spectrum, never to a flattened WAV).
+pub fn render_pcm(
+    samples: &[f32],
+    settings: &AudioSettings,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<f32>, AppError> {
+    if let Some(dj) = settings.active_dj() {
+        return wet_pcm(samples, settings, dj, &cancelled);
+    }
+    let master = mixing_gain(samples, settings)?;
+    let left = EqChain::from_settings(settings, SAMPLE_RATE as f32)
+        .map_err(|e| AppError::new("audio_eq", e))?;
+    let mut eq = [left.clone(), left];
+    let audible_eq = settings.eq_mode != EqApplicationMode::Track;
+    let mut output = Vec::with_capacity(samples.len());
+    let mut peak = 0.0_f32;
+    for (i, frame) in samples.chunks_exact(CHANNELS).enumerate() {
+        if i % 8192 == 0 {
+            check_cancel(&cancelled)?;
+        }
+        for (ch, sample) in frame.iter().copied().enumerate() {
+            let value = if audible_eq {
+                eq[ch].process_sample(sample)
+            } else {
+                sample
+            };
+            let value = value * master;
+            if !value.is_finite() {
+                return Err(AppError::validation(
+                    "Remix produced a non-finite PCM sample",
+                ));
+            }
+            peak = peak.max(value.abs());
+            output.push(value);
+        }
+    }
+    // With DJ bypassed, use uniform attenuation rather than new dynamics.
+    if peak > DJ_PEAK_CEILING {
+        let gain = DJ_PEAK_CEILING / peak;
+        for value in &mut output {
+            *value *= gain;
         }
     }
     check_cancel(&cancelled)?;
-    let processed = AudioBuffer { samples: wet };
-    let spectrum = if settings.eq_enabled && settings.eq_mode == EqApplicationMode::Track {
-        AudioFrameTable::filtered_samples(processed.samples(), settings)?
-    } else {
-        None
-    };
-    let spectrum = match spectrum {
-        Some(spectrum) => spectrum,
-        None => AudioFrameTable::compute(&processed)?,
-    };
-    check_cancel(&cancelled)?;
-    Ok(Some(DjMix {
-        samples: processed.into_samples(),
-        spectrum: Arc::new(spectrum),
-    }))
+    Ok(output)
 }
 
 #[derive(Default)]
@@ -397,6 +492,7 @@ mod tests {
                 enabled: true,
                 style,
                 intensity: 100,
+                controls: None,
             }),
             ..AudioSettings::default()
         }
@@ -526,6 +622,79 @@ mod tests {
         config.eq_mode = EqApplicationMode::Global;
         let audible = prepare(&input, &config, || false).unwrap().unwrap();
         assert!(difference(&audible.samples, &original.samples) > 0.02);
+    }
+
+    #[test]
+    fn advanced_knobs_keep_legacy_defaults_and_each_changes_the_waveform() {
+        use project_schema::DjControls;
+        let input = fixture();
+        let mut saved = settings(DjStyle::Nonstop);
+        let base = render_pcm(&input, &saved, || false).unwrap();
+        saved.dj.as_mut().unwrap().controls = Some(DjControls::default());
+        assert_eq!(render_pcm(&input, &saved, || false).unwrap(), base);
+        for knobs in [
+            DjControls {
+                bass: 0,
+                ..DjControls::default()
+            },
+            DjControls {
+                drive: 0,
+                ..DjControls::default()
+            },
+            DjControls {
+                pump: 0,
+                ..DjControls::default()
+            },
+            DjControls {
+                echo: 0,
+                ..DjControls::default()
+            },
+        ] {
+            saved.dj.as_mut().unwrap().controls = Some(knobs);
+            let edited = render_pcm(&input, &saved, || false).unwrap();
+            assert!(difference(&edited, &base) > 0.0005);
+            assert!(edited.iter().all(|v| v.abs() <= DJ_PEAK_CEILING));
+        }
+    }
+
+    #[test]
+    fn remix_pcm_obeys_audible_eq_bypass_and_level_match_never_boosts() {
+        use project_schema::DjControls;
+        let input: Vec<_> = (0..48_000)
+            .flat_map(|i| {
+                let signal = 0.12 * (i as f32 * std::f32::consts::TAU * 59.0 / 48_000.0).sin();
+                [signal, signal]
+            })
+            .collect();
+        let mut config = AudioSettings::default();
+        assert_eq!(render_pcm(&input, &config, || false).unwrap(), input);
+        config.eq_enabled = true;
+        config.eq_bands.push(BiquadBand {
+            frequency_hz: 59.0,
+            gain_db: -4.0,
+            q: 1.0,
+            enabled: true,
+        });
+        config.eq_mode = EqApplicationMode::Track;
+        assert_eq!(render_pcm(&input, &config, || false).unwrap(), input);
+        config.eq_mode = EqApplicationMode::Global;
+        assert!(difference(&render_pcm(&input, &config, || false).unwrap(), &input) > 0.01);
+
+        let rms = |data: &[f32]| {
+            (data.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / data.len() as f64).sqrt()
+        };
+        let mut config = settings(DjStyle::BassRoom);
+        let before = render_pcm(&input, &config, || false).unwrap();
+        assert!(rms(&before) > rms(&input) + 0.01);
+        config.dj.as_mut().unwrap().controls = Some(DjControls {
+            level_match: true,
+            ..DjControls::default()
+        });
+        let matched = render_pcm(&input, &config, || false).unwrap();
+        assert!((rms(&matched) - rms(&input)).abs() < 1e-6);
+        assert!(matched.iter().zip(before).all(|(a, b)| a.abs() <= b.abs()));
+        let zero = vec![0.0; 1024];
+        assert_eq!(render_pcm(&zero, &config, || false).unwrap(), zero);
     }
 
     #[test]

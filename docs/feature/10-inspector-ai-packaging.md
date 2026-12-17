@@ -48,12 +48,11 @@ Máy build cần Rust MSVC x64, Visual Studio C++ Build Tools, Windows SDK, Node
 
 ```powershell
 pnpm.cmd install --frozen-lockfile
-cargo check --workspace
-cargo test --workspace
-pnpm.cmd typecheck
+pnpm.cmd run check
+cargo test --locked --workspace
 pnpm.cmd --dir apps/desktop exec playwright test inspector.spec.js
-pnpm.cmd --dir apps/desktop bundle:check
-pnpm.cmd --dir apps/desktop bundle:windows
+pnpm.cmd run build:dev        # Chạy thử, không tạo bộ cài
+pnpm.cmd run release:windows  # Phát hành, không cần chạy build:dev trước
 ```
 
 `prepare-windows.ps1` tải NuGet Microsoft.ML.OnnxRuntime.DirectML 1.24.4 và Microsoft.AI.DirectML 1.15.4, xác minh SHA-256 và lấy DLL x64 cùng giấy phép. Script chuẩn bị hai sidecar mang hậu tố target triple. Kiểm tra quyền phân phối và tài liệu giấy phép của bản FFmpeg đã chọn trước khi phát hành.

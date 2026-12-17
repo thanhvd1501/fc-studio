@@ -1,4 +1,5 @@
 mod editor;
+mod dj_remix;
 mod inspector;
 mod text;
 mod exports;
@@ -69,6 +70,7 @@ pub fn run() {
         .manage(PreviewFps::default())
         .manage(preview_status::PreviewStatus::default())
         .manage(editor::EditorState::default())
+        .manage(dj_remix::RemixState::default())
         .manage(editor::MicState::default())
         .invoke_handler(specta.invoke_handler())
         .setup(|app| {
@@ -132,6 +134,10 @@ fn binding_builder() -> tauri_specta::Builder<tauri::Wry> {
             file_picker::choose_audio_file,
             file_picker::choose_font_file,
             file_picker::choose_export_file,
+            dj_remix::dj_estimate_bpm,
+            dj_remix::choose_dj_remix_file,
+            dj_remix::dj_render_remix,
+            dj_remix::dj_audition_remix,
             text::text_fonts,
             text::text_import_font,
             text::text_parse,

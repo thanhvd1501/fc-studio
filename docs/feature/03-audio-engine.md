@@ -76,3 +76,10 @@ Không thay đổi BPM, cao độ, điểm đầu/cuối, lời hát hoặc mố
 
 Rust dùng cùng bộ xử lý PCM stereo 48 kHz cho loa khi xem trước, FFT và MP4. Sau khi chọn mẫu, phần nghe thử ban đầu dùng tín hiệu cũ không qua DJ cho đến khi xử lý nền xong. DSP không trộn âm thanh từ nguồn khác và giữ độ dài mẫu. Khi xuất, FFmpeg nhận đúng bản PCM đã xử lý trước khi mã hóa. Giới hạn đỉnh mẫu ở 0,84 (khoảng -1,5 dBFS) để chừa khoảng cho bộ mã hóa; đây không phải cam kết true-peak AAC.
 
+#### Điều khiển nâng cao và WAV remix
+
+- **Bass**, **Drive**, **Pump** và **Echo** chỉnh riêng độ mạnh của từng hiệu ứng từ 0 đến 200% so với mẫu. Để 100% giữ nguyên âm thanh của mẫu cũ. **Cân mức A/B** chỉ giảm mức trung bình của phần đã xử lý nếu nó lớn hơn bản đối chiếu; không nâng tiếng nhỏ và không thay thế limiter.
+- **Tempo bản remix** dùng [FFmpeg atempo](https://ffmpeg.org/ffmpeg-filters.html#atempo) để đổi tốc độ trong khoảng **80–125%** mà giữ cao độ. BPM là gợi ý, có thể nhập tay; không được dùng như một nhịp khóa tuyệt đối. Điều chỉnh tempo ở đây chưa thay đổi timeline hay bản đang phát.
+- **Tạo WAV remix** ghi một tệp stereo **48 kHz / 24-bit**, tối đa 15 phút, tại nơi người dùng chọn và không ghi đè bài gốc hay tệp đã có. WAV ghi sẵn hiệu ứng DJ, EQ có tác dụng lên tiếng và gain đang đặt; EQ chỉ-phổ không ghi vào WAV. Có thể nghe một đoạn tối đa 20 giây ngay từ file này, không cần xuất video.
+- **Dùng bản remix** lấy đúng WAV đã tạo làm track để preview và xuất. Nền và cấu hình visualizer vẫn giữ. Với cảnh không có mốc dựng, thời lượng theo WAV. Với dự án có lời, cảnh con hoặc clip đã đặt mốc, chỉ thay bài sau xác nhận: mốc cũ giữ nguyên, cảnh chỉ kéo dài nếu WAV dài hơn. Lời cũ có thể không còn khớp nhịp hoặc còn đoạn trống cuối cảnh. **Undo** lấy lại đường dẫn, thời lượng và các cài đặt trước đó; không xóa WAV đã lưu. Không tự ghép nhiều bài hoặc đổi khóa nhạc độc lập.
+

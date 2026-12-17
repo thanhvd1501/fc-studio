@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      cold_build:
+        description: Ignore the Rust cache for this release (still publishes)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,10 +39,22 @@ jobs:
           npm install --global $pnpm
           pnpm install --frozen-lockfile
 
+      # Only on the disposable Windows runner. The action keys on rustc, host,
+      # Cargo env and manifests/lockfile, and filters out workspace build products.
+      - name: Restore Rust dependencies
+        if: ${{ !inputs.cold_build }}
+        id: rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: fc-v1-windows-2025-x64-msvc-release
+          cache-bin: false
+          cache-workspace-crates: false
+          cache-on-failure: false
+
       # A clean checkout can have stale Specta types until a debug launch. Generate
       # from Rust before Tauri runs its TypeScript/Vite beforeBuildCommand.
       - name: Generate frontend bindings from the Rust commands
-        run: cargo run --locked --release -p desktop --bin export-bindings
+        run: pnpm --dir apps/desktop run bindings:release
 
       - name: Prepare static FFmpeg and ffprobe
         run: |
@@ -61,8 +78,16 @@ jobs:
           Copy-Item "$root/LICENSE" "$stage/ffmpeg-license.txt"
           Copy-Item "$root/README.txt" "$stage/ffmpeg-build.txt"
 
-      - name: Build Tauri NSIS and MSI installers
-        run: pnpm --dir apps/desktop run bundle:windows
+      # Same ordered stages as bundle:windows. Measure the phases separately;
+      # every run must regenerate bindings, compile the app and build both installers.
+      - name: Verify and stage native libraries and sidecars
+        run: pnpm --dir apps/desktop run bundle:prepare
+
+      - name: Build frontend and optimized Tauri executable
+        run: pnpm --dir apps/desktop run bundle:compile
+
+      - name: Package Tauri NSIS and MSI installers
+        run: pnpm --dir apps/desktop run bundle:package
 
       - name: Give release assets stable names
         run: |

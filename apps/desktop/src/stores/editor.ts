@@ -9,6 +9,7 @@ let pending = Promise.resolve()
 let confirmed: Project_Serialize | null = null
 let version = 0
 let loadedSource: string | null = null
+export const flushEditorEdits = () => pending
 export function markAudioLoaded(source: string) {
   loadedSource = source
 }
@@ -147,14 +148,15 @@ export async function connectEditor() {
 export function transport(position: number, playing = useEditor.getState().playing) {
   realtime.position = Math.max(0, Math.round(position))
   setPlaying(playing)
-  if (!isTauri()) return
+  if (!isTauri()) return Promise.resolve(true)
   pendingTransports++
-  void commands
+  return commands
     .editorTransport(realtime.position, playing)
     .then((r) => {
-      if (r.status === 'error') report(r.error.message)
+      if (r.status === 'error') { report(r.error.message); return false }
+      return true
     })
-    .catch(report)
+    .catch(e => { report(e); return false })
     .finally(() => { pendingTransports-- })
 }
 export function togglePlayback() {

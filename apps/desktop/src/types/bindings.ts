@@ -19,6 +19,10 @@ export const commands = {
 	chooseFontFile: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_font_file", undefined, options)),
 	/**  Reuse only the filename, not a possibly protected installation directory. */
 	chooseExportFile: (currentPath: string, options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_export_file", { currentPath }, options)),
+	djEstimateBpm: (options?: InvokeOptions) => typedError<DjBpm_Serialize, AppError>(__TAURI_INVOKE("dj_estimate_bpm", undefined, options)),
+	chooseDjRemixFile: (suggestedName: string, options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_dj_remix_file", { suggestedName }, options)),
+	djRenderRemix: (tempoPercent: number | null, outputPath: string, options?: InvokeOptions) => typedError<DjRemix_Serialize, AppError>(__TAURI_INVOKE("dj_render_remix", { tempoPercent, outputPath }, options)),
+	djAuditionRemix: (path: string, startMs: number, options?: InvokeOptions) => typedError<DjAudioPacket, AppError>(__TAURI_INVOKE("dj_audition_remix", { path, startMs }, options)),
 	textFonts: (fontFiles: string[], options?: InvokeOptions) => typedError<FontEntry[], AppError>(__TAURI_INVOKE("text_fonts", { fontFiles }, options)),
 	textImportFont: (path: string, options?: InvokeOptions) => typedError<FontEntry[], AppError>(__TAURI_INVOKE("text_import_font", { path }, options)),
 	textParse: (source: string, format: LyricFormat, options?: InvokeOptions) => typedError<LyricDocument_Serialize, AppError>(__TAURI_INVOKE("text_parse", { source, format }, options)),
@@ -85,7 +89,7 @@ export type AudioSettings_Deserialize = {
 	eqBands: BiquadBand[],
 	eqMode: EqApplicationMode,
 	masterGainDb: number | null,
-	dj?: DjSettings | null,
+	dj?: DjSettings_Deserialize | null,
 };
 
 export type AudioSettings_Serialize = {
@@ -95,7 +99,7 @@ export type AudioSettings_Serialize = {
 	eqBands: BiquadBand[],
 	eqMode: EqApplicationMode,
 	masterGainDb: number | null,
-	dj?: DjSettings,
+	dj?: DjSettings_Serialize,
 };
 
 export type BiquadBand = {
@@ -192,10 +196,68 @@ export type DerivedAsset = {
 	path: string,
 };
 
-export type DjSettings = {
+export type DjAudioPacket = unknown;
+
+export type DjBpm = DjBpm_Serialize | DjBpm_Deserialize;
+
+export type DjBpm_Deserialize = {
+	bpm?: number | null,
+	confidence: number,
+};
+
+export type DjBpm_Serialize = {
+	bpm: number | null,
+	confidence: number,
+};
+
+export type DjControls = DjControls_Serialize | DjControls_Deserialize;
+
+export type DjControls_Deserialize = {
+	bass?: number,
+	drive?: number,
+	pump?: number,
+	echo?: number,
+	levelMatch?: boolean,
+};
+
+export type DjControls_Serialize = {
+	bass: number,
+	drive: number,
+	pump: number,
+	echo: number,
+	levelMatch: boolean,
+};
+
+export type DjRemix = DjRemix_Serialize | DjRemix_Deserialize;
+
+export type DjRemix_Deserialize = {
+	path: string,
+	source: string,
+	durationMs: number,
+	peakDbfs?: number | null,
+};
+
+export type DjRemix_Serialize = {
+	path: string,
+	source: string,
+	durationMs: number,
+	peakDbfs: number | null,
+};
+
+export type DjSettings = DjSettings_Serialize | DjSettings_Deserialize;
+
+export type DjSettings_Deserialize = {
 	enabled: boolean,
 	style: DjStyle,
 	intensity: number,
+	controls?: DjControls_Deserialize | null,
+};
+
+export type DjSettings_Serialize = {
+	enabled: boolean,
+	style: DjStyle,
+	intensity: number,
+	controls?: DjControls_Serialize,
 };
 
 export type DjStyle = "club" | "nonstop" | "festival" | "bassRoom" | "afterHours";

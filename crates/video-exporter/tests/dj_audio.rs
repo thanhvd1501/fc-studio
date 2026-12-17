@@ -27,6 +27,7 @@ fn dj_mp4_mux_uses_the_same_samples_as_preview_and_bypass_preserves_dry(
         enabled: true,
         style: DjStyle::Nonstop,
         intensity: 90,
+        controls: None,
     });
     project.compositions[0].duration_ms = 500;
     project.compositions[0].frame_rate = 30.0;

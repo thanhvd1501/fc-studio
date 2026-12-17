@@ -335,7 +335,7 @@ fn title_cards_round_trip_without_changing_legacy_or_timed_text() {
 
 #[test]
 fn dj_settings_are_optional_and_roundtrip_without_mutating_other_audio() {
-    use project_schema::{DjSettings, DjStyle};
+    use project_schema::{DjControls, DjSettings, DjStyle};
     let mut legacy = Project::from_json(&fixture()).unwrap();
     assert!(legacy.audio_settings.dj.is_none());
     let old = legacy.audio_settings.clone();
@@ -343,6 +343,7 @@ fn dj_settings_are_optional_and_roundtrip_without_mutating_other_audio() {
         enabled: true,
         style: DjStyle::Nonstop,
         intensity: 68,
+        controls: None,
     };
     legacy.audio_settings.dj = Some(selected);
     let text = legacy.to_json().unwrap();
@@ -356,6 +357,28 @@ fn dj_settings_are_optional_and_roundtrip_without_mutating_other_audio() {
         DjStyle::Nonstop
     );
     reloaded.audio_settings.dj.as_mut().unwrap().intensity = 101;
+    assert!(reloaded.validate().is_err());
+    reloaded.audio_settings.dj = Some(DjSettings {
+        controls: Some(DjControls {
+            bass: 135,
+            drive: 70,
+            pump: 150,
+            echo: 0,
+            level_match: true,
+        }),
+        ..selected
+    });
+    let round_trip = Project::from_json(&reloaded.to_json().unwrap()).unwrap();
+    assert_eq!(round_trip.audio_settings.dj, reloaded.audio_settings.dj);
+    let controls = reloaded
+        .audio_settings
+        .dj
+        .as_mut()
+        .unwrap()
+        .controls
+        .as_mut()
+        .unwrap();
+    controls.pump = 201;
     assert!(reloaded.validate().is_err());
     reloaded.audio_settings.dj = None;
     assert_eq!(reloaded.audio_settings, old);

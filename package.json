@@ -3,6 +3,9 @@
   "private": true,
   "packageManager": "pnpm@10.0.0",
   "scripts": {
-    "typecheck": "pnpm --dir apps/desktop typecheck"
+    "typecheck": "pnpm --dir apps/desktop typecheck",
+    "check": "cargo check --locked --workspace && pnpm run typecheck",
+    "build:dev": "cargo run --locked -p desktop --bin export-bindings && pnpm --dir apps/desktop run bundle:check",
+    "release:windows": "pnpm --dir apps/desktop run bundle:windows"
   }
 }

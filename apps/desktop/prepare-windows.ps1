@@ -9,10 +9,29 @@ New-Item -ItemType Directory -Force -Path $stage,$cache | Out-Null
 function Install-NativeLibrary($package,$version,$hash,$entry,$license) {
     $file = "$package.$version"
     $zip = Join-Path $cache "$file.zip"
-    if (!(Test-Path $zip)) {
-        Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/$package/$version/$file.nupkg" -OutFile $zip
+    if (Test-Path -LiteralPath $zip -PathType Leaf) {
+        # Even local or restored packages must pass the pinned checksum.
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $hash) { throw "Invalid SHA-256 for $file" }
+    } else {
+        # Windows PowerShell 5.1 progress reporting slows large binary downloads.
+        # Never promote a partial or unverified response to the shared cache.
+        $url = "https://api.nuget.org/v3-flatcontainer/$package/$version/$file.nupkg"
+        $part = Join-Path $cache ([IO.Path]::GetRandomFileName())
+        $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+        try {
+            if (Test-Path -LiteralPath $curl -PathType Leaf) {
+                & $curl -fLsS --retry 3 --proto '=https' --proto-redir '=https' -o $part $url
+                if ($LASTEXITCODE) { throw "Download failed: $file" }
+            } else {
+                $ProgressPreference = 'SilentlyContinue'
+                Invoke-WebRequest -UseBasicParsing $url -OutFile $part
+            }
+            if ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $hash) { throw "Invalid SHA-256 for $file" }
+            [IO.File]::Move($part, $zip)
+        } finally {
+            if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
+        }
     }
-    if ((Get-FileHash $zip).Hash -ne $hash) { throw "Invalid SHA-256 for $file" }
     tar.exe -xf $zip -C $cache $entry $license
     if ($LASTEXITCODE) { throw "Cannot extract $file" }
     Copy-Item (Join-Path $cache $entry) $stage -Force

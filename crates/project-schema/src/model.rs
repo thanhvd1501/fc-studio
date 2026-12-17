@@ -152,6 +152,9 @@ impl Project {
         if self.audio_settings.dj.is_some_and(|dj| dj.intensity > 100) {
             return Err(AppError::validation("DJ intensity must be 0-100%"));
         }
+        if self.audio_settings.dj.and_then(|dj| dj.controls).is_some_and(|controls| !controls.valid()) {
+            return Err(AppError::validation("DJ effect amounts must be 0-200%"));
+        }
         if let Some(card) = &self.quick_metadata.title_card {
             card.validate()?;
         }
@@ -724,6 +727,30 @@ pub struct DjSettings {
     pub enabled: bool,
     pub style: DjStyle,
     pub intensity: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controls: Option<DjControls>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DjControls {
+    pub bass: u8,
+    pub drive: u8,
+    pub pump: u8,
+    pub echo: u8,
+    pub level_match: bool,
+}
+
+impl Default for DjControls {
+    fn default() -> Self {
+        Self { bass: 100, drive: 100, pump: 100, echo: 100, level_match: false }
+    }
+}
+
+impl DjControls {
+    pub fn valid(self) -> bool {
+        [self.bass, self.drive, self.pump, self.echo].into_iter().all(|amount| amount <= 200)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

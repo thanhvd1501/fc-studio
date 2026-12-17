@@ -1,6 +1,6 @@
 use crate::{
     clock::MasterClock,
-    dj::SharedEffects,
+    dj::{output_gain, SharedEffects},
     filters::{EqChain, EqRoute},
     SAMPLE_RATE,
 };
@@ -12,7 +12,7 @@ use ringbuf::{
 };
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
@@ -37,6 +37,7 @@ pub struct PlaybackEngine {
     stop: Arc<AtomicBool>,
     enabled: Arc<AtomicBool>,
     eq_enabled: Arc<AtomicBool>,
+    gain: Arc<AtomicU32>,
     pending_eq: Arc<Mutex<Option<EqChain>>>,
     rate: u32,
     clock: Arc<MasterClock>,
@@ -83,6 +84,8 @@ impl PlaybackEngine {
         let eq_enabled = Arc::new(AtomicBool::new(false));
         let callback_eq = eq_enabled.clone();
         let callback_fx = preview_fx.clone();
+        let gain = Arc::new(AtomicU32::new(1.0_f32.to_bits()));
+        let callback_gain = gain.clone();
         macro_rules! stream {
             ($sample:ty) => {
                 device.build_output_stream(
@@ -93,9 +96,12 @@ impl PlaybackEngine {
                             channels,
                             &mut consumer,
                             &transport,
-                            &callback_eq,
-                            callback_enabled.load(Ordering::Acquire),
-                            callback_fx.as_deref().map(SharedEffects::revision),
+                            MonitorMix {
+                                eq_enabled: &callback_eq,
+                                enabled: callback_enabled.load(Ordering::Acquire),
+                                dj_revision: callback_fx.as_deref().map(SharedEffects::revision),
+                                gain: f32::from_bits(callback_gain.load(Ordering::Acquire)),
+                            },
                         )
                     },
                     err,
@@ -197,6 +203,7 @@ impl PlaybackEngine {
             pending_eq,
             enabled,
             eq_enabled,
+            gain,
             worker: Some(worker),
         })
     }
@@ -207,6 +214,10 @@ impl PlaybackEngine {
         chain.set_enabled(true);
         *self.pending_eq.lock().unwrap_or_else(|e| e.into_inner()) = Some(chain);
         self.set_eq_enabled(settings.eq_enabled);
+        self.gain.store(
+            output_gain(settings.master_gain_db).to_bits(),
+            Ordering::Release,
+        );
         self.enabled.store(settings.enabled, Ordering::Release);
         Ok(())
     }
@@ -249,14 +260,18 @@ impl Drop for PlaybackEngine {
     }
 }
 
+struct MonitorMix<'a> {
+    eq_enabled: &'a AtomicBool,
+    enabled: bool,
+    dj_revision: Option<u64>,
+    gain: f32,
+}
 fn render<T: cpal::Sample + cpal::FromSample<f32>>(
     out: &mut [T],
     channels: usize,
     queue: &mut impl Consumer<Item = OutputFrame>,
     clock: &MasterClock,
-    eq_enabled: &AtomicBool,
-    enabled: bool,
-    dj_revision: Option<u64>,
+    mix: MonitorMix<'_>,
 ) {
     for dest in out.chunks_mut(channels) {
         let mut stereo = [0.0; 2];
@@ -269,17 +284,17 @@ fn render<T: cpal::Sample + cpal::FromSample<f32>>(
             if playing && clock.commit_frame(generation, frame.next) {
                 // Mute the output, not the transport. Consuming muted samples
                 // keeps preview, automation and the next audible frame in sync.
-                stereo = if !enabled {
+                stereo = if !mix.enabled {
                     [0.0; 2]
                 } else if let Some((_, wet)) = frame
                     .wet
-                    .filter(|(revision, _)| Some(*revision) == dj_revision)
+                    .filter(|(revision, _)| Some(*revision) == mix.dj_revision)
                 {
                     wet
-                } else if eq_enabled.load(Ordering::Acquire) {
-                    frame.stereo
+                } else if mix.eq_enabled.load(Ordering::Acquire) {
+                    frame.stereo.map(|value| value * mix.gain)
                 } else {
-                    frame.dry
+                    frame.dry.map(|value| value * mix.gain)
                 };
                 queue.try_pop();
             }
@@ -318,9 +333,12 @@ mod tests {
             2,
             &mut rx,
             &clock,
-            &AtomicBool::new(true),
-            true,
-            None,
+            MonitorMix {
+                eq_enabled: &AtomicBool::new(true),
+                enabled: true,
+                dj_revision: None,
+                gain: 1.0,
+            },
         );
         assert_eq!(out, [0; 2]);
         assert_eq!(rx.occupied_len(), 1);
@@ -331,9 +349,12 @@ mod tests {
             2,
             &mut rx,
             &clock,
-            &AtomicBool::new(true),
-            true,
-            None,
+            MonitorMix {
+                eq_enabled: &AtomicBool::new(true),
+                enabled: true,
+                dj_revision: None,
+                gain: 1.0,
+            },
         );
         assert_eq!(out, [0; 2]);
         assert_eq!(clock.current_frame(), 1);
@@ -351,9 +372,12 @@ mod tests {
             2,
             &mut rx,
             &clock,
-            &AtomicBool::new(true),
-            true,
-            None,
+            MonitorMix {
+                eq_enabled: &AtomicBool::new(true),
+                enabled: true,
+                dj_revision: None,
+                gain: 1.0,
+            },
         );
         assert_eq!(out, [16384, -16384]);
         assert_eq!(clock.current_frame(), 2);
@@ -382,9 +406,12 @@ mod tests {
             2,
             &mut rx,
             &clock,
-            &AtomicBool::new(false),
-            true,
-            Some(7),
+            MonitorMix {
+                eq_enabled: &AtomicBool::new(false),
+                enabled: true,
+                dj_revision: Some(7),
+                gain: 0.5,
+            },
         );
         assert_eq!(out, [0.7; 2]);
         assert_eq!(clock.current_frame(), 1);
@@ -393,11 +420,14 @@ mod tests {
             2,
             &mut rx,
             &clock,
-            &AtomicBool::new(true),
-            true,
-            Some(8),
+            MonitorMix {
+                eq_enabled: &AtomicBool::new(true),
+                enabled: true,
+                dj_revision: Some(8),
+                gain: 0.5,
+            },
         );
-        assert_eq!(out, [0.5; 2]);
+        assert_eq!(out, [0.25; 2]);
         assert_eq!(clock.current_frame(), 2);
     }
 
@@ -423,9 +453,12 @@ mod tests {
             2,
             &mut rx,
             &clock,
-            &AtomicBool::new(true),
-            false,
-            None,
+            MonitorMix {
+                eq_enabled: &AtomicBool::new(true),
+                enabled: false,
+                dj_revision: None,
+                gain: 1.0,
+            },
         );
         assert_eq!(out, [0.0; 2]);
         assert_eq!(clock.current_frame(), 1);
@@ -434,9 +467,12 @@ mod tests {
             2,
             &mut rx,
             &clock,
-            &AtomicBool::new(false),
-            true,
-            None,
+            MonitorMix {
+                eq_enabled: &AtomicBool::new(false),
+                enabled: true,
+                dj_revision: None,
+                gain: 1.0,
+            },
         );
         assert_eq!(out, [0.8; 2]);
         assert_eq!(clock.current_frame(), 2);
